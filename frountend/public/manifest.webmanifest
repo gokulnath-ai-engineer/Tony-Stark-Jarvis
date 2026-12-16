@@ -1,0 +1,16 @@
+{
+  "name": "JARVIS MK-II Neural HUD",
+  "short_name": "JARVIS",
+  "description": "Tony Stark JARVIS AI Assistant - Voice, Autonomous Task Runner & Mobile Control",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#030a16",
+  "theme_color": "#00f2ff",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

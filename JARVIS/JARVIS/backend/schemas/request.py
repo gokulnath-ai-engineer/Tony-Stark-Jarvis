@@ -8,3 +8,10 @@ class ChatRequest(BaseModel):
 class CommandRequest(BaseModel):
     command: str
     user_id: str = "default_android_user"
+
+class TaskAssignRequest(BaseModel):
+    task: str
+    user_id: str = "default_user"
+
+class AutoStartToggleRequest(BaseModel):
+    enabled: bool

@@ -27,7 +27,7 @@ if exist "%BACKEND_DIR%\.env" (
     echo [INFO] No .env found - using SQLite + local Ollama defaults.
 )
 
-echo [1/2] Starting JARVIS Backend on http://0.0.0.0:8000 ...
+echo [1/3] Starting JARVIS Backend & Mobile PWA on http://0.0.0.0:8000 ...
 start "JARVIS Backend (8000)" cmd /k "cd /d ""%BACKEND_DIR%"" && .venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000"
 
 if exist "%FRONTEND_DIR%\package.json" (
@@ -37,14 +37,18 @@ if exist "%FRONTEND_DIR%\package.json" (
         call npm.cmd install
         popd
     )
-    echo [2/2] Starting JARVIS Frontend on http://localhost:5173 ...
+    echo [2/3] Starting JARVIS Frontend Dev HUD on http://localhost:5173 ...
     start "JARVIS Frontend (5173)" cmd /k "cd /d ""%FRONTEND_DIR%"" && npm.cmd run dev"
 ) else (
     echo [WARNING] Frontend folder not found at %FRONTEND_DIR%
 )
 
+echo [3/3] Starting Always-On "Hey Dude" Voice Wake Daemon...
+start "JARVIS Voice Wake ('Hey Dude')" cmd /k "cd /d ""%BACKEND_DIR%"" && .venv\Scripts\python.exe main.py --wake"
+
 echo.
-echo [READY] Backend:  http://localhost:8000/docs
-echo [READY] Frontend: http://localhost:5173
+echo [READY] Desktop HUD:  http://localhost:5173
+echo [READY] Mobile PWA:   http://YOUR_PC_IP:8000  (Scan QR from HUD -> Mobile Connect)
+echo [READY] Voice Wake:   Say "Hey Dude" anytime!
 echo.
 pause

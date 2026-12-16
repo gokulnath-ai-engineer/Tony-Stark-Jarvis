@@ -68,8 +68,9 @@ _SPLIT_RE = re.compile(r"\s+(?:and\s+then|then|and)\s+", re.IGNORECASE)
 
 # ── WAKE WORD PREFIX CLEANER ──────────────────────────────────────────────────
 _WAKE_PREFIXES = [
+    "hey dude", "hi dude", "hyy dude", "hey you dude",
     "hey jarvis", "ok jarvis", "okay jarvis", "yo jarvis", "hi jarvis",
-    "hello jarvis", "jarvis", "javas", "travis", "service"
+    "hello jarvis", "jarvis", "javas", "travis", "service", "dude",
 ]
 
 
@@ -134,12 +135,58 @@ def _rule_parse(t: str, raw: str) -> Optional[IntentResult]:  # noqa: C901
                              "tell me the date"]):
         return IntentResult(intent="get_date", raw=raw, confidence=1.0)
 
-    # ── SYSTEM STATUS / INFO ───────────────────────────────────────────────────
+    # ── SYSTEM STATUS / INFO / BATTERY / NETWORK ──────────────────────────────
     if any(x in t for x in ["system status", "status check", "device status"]):
         return IntentResult(intent="system_status", raw=raw, confidence=1.0)
+    if any(x in t for x in ["battery", "charge level", "power status"]):
+        return IntentResult(intent="battery_status", raw=raw, confidence=1.0)
+    if any(x in t for x in ["ip address", "lan ip", "mobile url", "mobile link", "wifi ip"]):
+        return IntentResult(intent="network_info", raw=raw, confidence=1.0)
     if any(x in t for x in ["cpu", "ram", "memory usage", "system info",
                              "performance", "how's the pc", "how is the pc"]):
         return IntentResult(intent="system_info", raw=raw, confidence=1.0)
+
+    # ── BRIGHTNESS & MEDIA CONTROLS ───────────────────────────────────────────
+    if "brightness" in t or "dim screen" in t or "brighten screen" in t:
+        m = re.search(r"(\d{1,3})", t)
+        level = int(m.group(1)) if m else (30 if "dim" in t or "down" in t or "low" in t else 80)
+        return IntentResult(intent="set_brightness", query=str(level), raw=raw, confidence=1.0)
+    if any(x in t for x in ["pause music", "resume music", "play pause", "pause video", "resume video"]):
+        return IntentResult(intent="media_play_pause", raw=raw, confidence=1.0)
+    if any(x in t for x in ["next song", "next track", "skip song", "skip track"]):
+        return IntentResult(intent="media_next", raw=raw, confidence=1.0)
+    if any(x in t for x in ["previous song", "previous track", "last song"]):
+        return IntentResult(intent="media_prev", raw=raw, confidence=1.0)
+
+    # ── FILE & WORKSPACE AUTOMATION ───────────────────────────────────────────
+    if any(x in t for x in ["organize downloads", "clean downloads", "sort downloads"]):
+        return IntentResult(intent="organize_downloads", raw=raw, confidence=1.0)
+    if t.startswith("list files") or t.startswith("show files"):
+        loc = "Desktop"
+        for d in ("downloads", "documents", "desktop", "pictures", "music", "videos"):
+            if d in t:
+                loc = d.capitalize()
+                break
+        return IntentResult(intent="list_files", query=loc, raw=raw, confidence=0.95)
+    m = re.search(r"(?:find file|locate file|search file)\s+(.+)", t)
+    if m:
+        return IntentResult(intent="find_file", query=m.group(1).strip(), raw=raw, confidence=0.95)
+
+    # ── AUTONOMOUS WORK / FILE CREATION / SCRIPTING ───────────────────────────
+    if any(x in t for x in [
+        "create a file", "create file", "write a file", "save a report",
+        "create a report", "write a report", "generate a python", "write a python",
+        "create a script", "run command", "run powershell", "execute task",
+    ]):
+        return IntentResult(intent="autonomous_task", query=raw, raw=raw, confidence=0.92)
+
+    # ── PLUGINS (SMART HOME, CRYPTO, FITNESS, STUDY MODE) ─────────────────────
+    if any(x in t for x in [
+        "lights", "thermostat", "front door", "movie scene",
+        "bitcoin", "crypto", "ethereum", "portfolio",
+        "workout", "fitness", "pomodoro", "study session", "block social media",
+    ]):
+        return IntentResult(intent="plugin_command", query=raw, raw=raw, confidence=0.92)
 
     # ── WEATHER ────────────────────────────────────────────────────────────────
     if "weather" in t:
@@ -184,9 +231,13 @@ def _rule_parse(t: str, raw: str) -> Optional[IntentResult]:  # noqa: C901
     if "restart" in t or "reboot" in t:
         return IntentResult(intent="restart_pc", raw=raw, confidence=1.0)
 
-    # ── CLOSE BROWSER ──────────────────────────────────────────────────────────
+    # ── CLOSE BROWSER / APPS ──────────────────────────────────────────────────
     if any(x in t for x in ["close browser", "close chrome", "close edge", "close firefox"]):
         return IntentResult(intent="close_browser", raw=raw, confidence=1.0)
+    if t.startswith("close "):
+        app_target = t[6:].strip()
+        if app_target:
+            return IntentResult(intent="close_app", targets=[app_target], raw=raw, confidence=0.95)
 
     # ── ALARMS ────────────────────────────────────────────────────────────────
     if any(x in t for x in ["set alarm", "alarm for", "remind me",

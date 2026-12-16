@@ -24,6 +24,7 @@ from config import OWNER
 from intent_parser import IntentResult, KNOWN_SITES
 from device_manager import DeviceManager
 from memory import Memory, Contact, Note
+from task_runner import AutonomousTaskRunner
 
 logger = logging.getLogger("JARVIS.Executor")
 
@@ -40,12 +41,17 @@ class ActionExecutor:
         llm_fn: Optional[Callable[[str], str]] = None,
         scheduler=None,
         personality=None,
+        task_runner: Optional[AutonomousTaskRunner] = None,
     ):
         self.dm    = device_manager
         self.mem   = memory
         self._llm  = llm_fn
         self._sched = scheduler
         self._pers  = personality
+        self.task_runner = task_runner or AutonomousTaskRunner(
+            device_manager=device_manager,
+            memory=memory,
+        )
 
     def execute(self, intent: IntentResult) -> str:
         """Entry point for execution."""
@@ -95,6 +101,35 @@ class ActionExecutor:
             cpu = psutil.cpu_percent(interval=0.3)
             ram = psutil.virtual_memory().percent
             return f"System check complete, Sir. CPU is at {cpu:.1f}% and RAM is at {ram:.1f}%."
+        if i == "battery_status":
+            return self.task_runner.battery_status()
+        if i == "network_info":
+            return self.task_runner.network_info()
+        if i == "set_brightness":
+            return self.task_runner.set_brightness(int(q or 80))
+        if i == "media_play_pause":
+            return self.task_runner.media_control("play_pause")
+        if i == "media_next":
+            return self.task_runner.media_control("next")
+        if i == "media_prev":
+            return self.task_runner.media_control("prev")
+        if i == "organize_downloads":
+            return self.task_runner.organize_downloads()
+        if i == "list_files":
+            return self.task_runner.list_files(q or "Desktop")
+        if i == "find_file":
+            return self.task_runner.find_files(q or raw)
+        if i == "close_app":
+            app_name = intent.targets[0] if intent.targets else q
+            return self.dm.laptop.close_app(app_name)
+        if i == "plugin_command":
+            res = self.task_runner.plugins.match_and_execute(q or raw)
+            if res:
+                return res
+            return self._llm(raw) if self._llm else "No matching plugin responded, Sir."
+        if i == "autonomous_task":
+            rec = self.task_runner.execute_work(q or raw, llm_fn=self._llm)
+            return rec.result
 
         # ── PERSONALITY ────────────────────────────────────────────────────────
         if i == "switch_personality":

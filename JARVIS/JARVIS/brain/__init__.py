@@ -121,15 +121,18 @@ class BrainOrchestrator:
 
     # ── Intent classification ──────────────────────────────────────────────────
     ACTION_INTENTS = {
-        "open_app", "open_url", "close_browser",
+        "open_app", "close_app", "open_url", "close_browser",
         "search_web", "youtube_play", "youtube_search",
         "get_time", "get_date", "get_weather", "get_news",
         "volume_up", "volume_down", "mute",
+        "set_brightness", "media_play_pause", "media_next", "media_prev",
         "take_screenshot", "lock_screen",
         "scroll_up", "scroll_down",
         "type_text", "click", "notepad_write", "type_chatgpt",
-        "system_status", "system_info",
+        "system_status", "system_info", "battery_status", "network_info",
         "set_alarm", "list_alarms", "open_folder",
+        "list_files", "find_file", "organize_downloads",
+        "plugin_command", "autonomous_task",
         "shutdown_pc", "restart_pc",
         "send_message", "send_whatsapp", "send_telegram", "make_call",
         "switch_personality", "look_check",

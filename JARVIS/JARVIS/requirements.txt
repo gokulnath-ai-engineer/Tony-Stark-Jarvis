@@ -50,7 +50,10 @@ pvporcupine    # for Picovoice wake word (alternative)
 sqlalchemy
 python-multipart
 
-# MySQL & Auth Support
+# MySQL, Auth, Voice & QR Support
 pymysql
 cryptography
 PyJWT
+SpeechRecognition
+qrcode
+pillow

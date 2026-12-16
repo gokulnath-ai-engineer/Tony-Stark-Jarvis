@@ -16,6 +16,7 @@ Author: JARVIS Core
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import logging
 import os
@@ -123,7 +124,27 @@ def _boot_stt():
 def _boot_recorder():
     from audio_input import AudioConfig, CommandRecorder
     cfg = AudioConfig(mic_gain=1.3, cmd_max_s=14.0, cmd_silence_s=1.4)
-    return CommandRecorder(threshold=2000, cfg=cfg)
+    return CommandRecorder(threshold=0.04, cfg=cfg)
+
+
+def _boot_wake_detector(stt):
+    from audio_input import AudioConfig, SapiWakeDetector, WakeDetector
+
+    if SapiWakeDetector.is_supported():
+        try:
+            return SapiWakeDetector(
+                phrases=["hey dude", "hi dude", "hey jarvis", "ok jarvis", "jarvis"]
+            )
+        except Exception as exc:
+            logger.warning("[Wake] SAPI wake unavailable, using STT gate: %s", exc)
+
+    if stt is not None:
+        return WakeDetector(
+            threshold=0.04,
+            check_fn=stt.transcribe,
+            cfg=AudioConfig(mic_gain=1.3),
+        )
+    return None
 
 
 def _boot_memory():
@@ -230,14 +251,21 @@ def _beep(freq: int = 1000, ms: int = 200) -> None:
 # MAIN PIPELINE LOOP
 # ══════════════════════════════════════════════════════════════════════════════
 
-def main() -> None:
+def main(argv=None) -> None:
+    arg_parser = argparse.ArgumentParser(description="JARVIS Voice & CLI Assistant")
+    arg_parser.add_argument("--text", action="store_true", help="Force text-only terminal mode")
+    arg_parser.add_argument("--no-wake", action="store_true", help="Skip passive wake word and record continuously")
+    arg_parser.add_argument("--wake", action="store_true", help="Enable passive 'Hey Dude' wake-word standby (default in voice mode)")
+    args = arg_parser.parse_args(argv)
+
     _banner()
     print("[BOOT SEQUENCE]\n")
 
     # ── 1. Boot all systems ───────────────────────────────────────────────────
     tts         = _try("TTS",           _boot_tts)
     stt         = _try("STT",           _boot_stt)
-    recorder    = _try("Microphone",    _boot_recorder)
+    recorder    = None if args.text else _try("Microphone", _boot_recorder)
+    wake_det    = None if (args.text or args.no_wake) else _try("WakeWord", lambda: _boot_wake_detector(stt))
     memory      = _try("Memory",        _boot_memory)
     dm          = _try("Devices",       _boot_devices)
     parser      = _try("IntentParser",  _boot_intent_parser)
@@ -259,11 +287,12 @@ def main() -> None:
                 logger.warning("[Scheduler] Failed to load saved routines: %s", exc)
 
     # ── 2. Determine input mode ───────────────────────────────────────────────
-    voice_mode = recorder is not None and stt is not None
+    voice_mode = recorder is not None and stt is not None and not args.text
+    use_wake   = voice_mode and wake_det is not None and not args.no_wake
     text_mode  = not voice_mode
 
     if text_mode:
-        print("\n[!] Microphone/STT unavailable. Falling back to TEXT INPUT mode.")
+        print("\n[!] Microphone/STT unavailable or --text specified. Running in TEXT INPUT mode.")
         logger.warning("[Main] Voice unavailable — running in text mode.")
 
     # ── 3. Boot greeting ──────────────────────────────────────────────────────
@@ -277,7 +306,8 @@ def main() -> None:
         else:                 greeting = "Hi Sir. Late night session? JARVIS here."
 
     print("\n" + "=" * 62)
-    print("  JARVIS ONLINE  —  " + ("VOICE MODE" if voice_mode else "TEXT MODE"))
+    mode_label = "WAKE STANDBY ('Hey Dude')" if use_wake else ("VOICE MODE" if voice_mode else "TEXT MODE")
+    print("  JARVIS ONLINE  —  " + mode_label)
     print("  Say 'stop' or Ctrl+C to exit.")
     print("=" * 62 + "\n")
 
@@ -285,24 +315,38 @@ def main() -> None:
 
     # ── 4. Main loop ──────────────────────────────────────────────────────────
     error_count = 0
-    sleeping = False   # Sleep mode flag for continuous listening control
+    sleeping = use_wake   # Start in passive 'Hey Dude' standby when wake detector is active
+    active_until = 0.0    # Follow-up window without repeating wake phrase
 
     while True:
         try:
             # ── STAGE 1: Get user input ───────────────────────────────────────
             if voice_mode:
-                if sleeping:
-                    print("[SLEEPING] Waiting for 'wake up jarvis'...", flush=True)
+                if use_wake and (sleeping or time.monotonic() > active_until):
+                    sleeping = True
+                    print("[STANDBY] Say 'Hey Dude' or 'Jarvis' to activate...", flush=True)
+                    matched = wake_det.listen()
+                    if not matched:
+                        continue
+                    sleeping = False
+                    active_until = time.monotonic() + 20.0
+                    _beep(1200, 180)
+                    _speak(tts, "Yes Boss, I'm listening.")
+                    wav_bytes = recorder.record(timeout_s=12.0)
+                    if not wav_bytes:
+                        continue
                 else:
-                    print("[LISTENING] Speak your command... (Say 'sleep' to pause)", flush=True)
-                
-                # Only beep if we are awake
-                if not sleeping:
-                    _beep(1000, 250)
-
-                wav_bytes = recorder.record()
-                if not wav_bytes:
-                    continue
+                    if sleeping:
+                        print("[SLEEPING] Waiting for 'wake up jarvis'...", flush=True)
+                    else:
+                        print("[LISTENING] Speak your command... (Say 'sleep' to pause)", flush=True)
+                    if not sleeping:
+                        _beep(1000, 200)
+                    wav_bytes = recorder.record(timeout_s=12.0 if use_wake else None)
+                    if not wav_bytes:
+                        if use_wake:
+                            sleeping = True
+                        continue
 
                 _beep(1500, 150)
                 print("[STT] Transcribing...", flush=True)
@@ -321,6 +365,8 @@ def main() -> None:
 
                 user_text = _fix_stt(raw_text)
                 print(f"  [YOU]: {user_text}", flush=True)
+                if use_wake:
+                    active_until = time.monotonic() + 20.0
 
                 # Skip noise transcriptions
                 if user_text.lower() in _VOICE_NOISE_SET:
@@ -329,18 +375,18 @@ def main() -> None:
 
                 # Sleep mode logic
                 if sleeping:
-                    if "wake up" in user_text.lower() or "jarvis wake up" in user_text.lower():
+                    if any(w in user_text.lower() for w in ("wake up", "hey dude", "hi dude", "jarvis wake up")):
                         sleeping = False
-                        _speak(tts, "I am awake and listening, Sir.")
+                        _speak(tts, "I am awake and listening, Boss.")
                     continue
                 else:
-                    if user_text.lower() in {"sleep", "go to sleep", "stop listening", "pause listening"}:
+                    if user_text.lower() in {"sleep", "go to sleep", "stop listening", "pause listening", "standby"}:
                         sleeping = True
-                        _speak(tts, "Going to sleep, Sir. Wake me when you need me.")
+                        active_until = 0.0
+                        _speak(tts, "Standing by, Boss. Say Hey Dude when you need me.")
                         continue
 
                 # Voice Security - Reject commands starting with "she said", "he said", "they said"
-                # (Simple structural filter to prevent answering background conversation)
                 if any(user_text.lower().startswith(x) for x in ["he said", "she said", "they said", "what if"]):
                     logger.info("[Security] Ignored background conversation pattern: %s", user_text)
                     continue

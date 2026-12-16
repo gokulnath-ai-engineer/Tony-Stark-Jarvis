@@ -84,8 +84,12 @@ class WakeDetector:
                Default 0.03 ≈ 980 in raw PCM. Good for normal speaking volume.
     """
 
-    WAKE_WORDS = ["jarvis", "hey jarvis", "ok jarvis", "hey jarves", "ok jarves", "travis", "service", "jarves"]
-    WAKE_CONF  = 0.50   # minimum STT confidence to confirm wake
+    WAKE_WORDS = [
+        "hey dude", "hi dude", "hyy dude", "hey you dude",
+        "hey jarvis", "ok jarvis", "okay jarvis", "jarvis",
+        "hey jarves", "ok jarves", "travis", "service", "jarves",
+    ]
+    WAKE_CONF  = 0.45   # minimum STT confidence to confirm wake
 
     def __init__(
         self,
@@ -182,6 +186,77 @@ class WakeDetector:
             logger.error("[Wake] STT check error: %s", exc)
 
 
+class SapiWakeDetector:
+    """
+    Low-CPU offline wake word detector powered by Windows System.Speech.
+    Listens passively for phrases such as 'Hey Dude' or 'Jarvis'.
+    """
+
+    DEFAULT_PHRASES = (
+        "hey dude",
+        "hi dude",
+        "hey jarvis",
+        "ok jarvis",
+        "jarvis",
+    )
+
+    def __init__(self, phrases=None, min_confidence: float = 0.55) -> None:
+        self.phrases = list(phrases or self.DEFAULT_PHRASES)
+        self.min_confidence = min_confidence
+
+    @staticmethod
+    def is_supported() -> bool:
+        import os
+        return os.name == "nt"
+
+    def listen(self) -> Optional[str]:
+        """Block until a wake phrase is recognized. Returns matched phrase or None."""
+        import os
+        import subprocess
+
+        if os.name != "nt":
+            raise RuntimeError("SapiWakeDetector requires Windows.")
+
+        phrase_literals = ",".join(
+            f"'{p.replace(chr(39), chr(39)*2)}'" for p in self.phrases
+        )
+        ps_script = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
+            f"$choices = New-Object System.Speech.Recognition.Choices (,([string[]]@({phrase_literals}))); "
+            "$gb = New-Object System.Speech.Recognition.GrammarBuilder $choices; "
+            "$rec.LoadGrammar((New-Object System.Speech.Recognition.Grammar $gb)); "
+            "$rec.SetInputToDefaultAudioDevice(); "
+            "while ($true) { "
+            "  $res = $rec.Recognize(); "
+            f"  if ($res -and $res.Confidence -ge {self.min_confidence}) {{ "
+            "    Write-Output ('WAKE:' + $res.Text); "
+            "    break "
+            "  } "
+            "} "
+            "$rec.Dispose()"
+        )
+
+        proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            for line in proc.stdout:
+                line = line.strip()
+                if line.startswith("WAKE:"):
+                    return line[5:].strip().lower()
+            err = (proc.stderr.read() or "").strip()
+            if proc.returncode not in (0, None) and err:
+                raise RuntimeError(err)
+            return None
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
 # ─── COMMAND RECORDER ─────────────────────────────────────────────────────────
 
 class CommandRecorder:
@@ -193,7 +268,7 @@ class CommandRecorder:
       - Start recording when amplitude > threshold (speech began)
       - Stop after CMD_SILENCE_S seconds of silence below threshold
       - Hard stop at CMD_MAX_S seconds
-      - Time-out (return None) if no speech in 4 seconds
+      - Time-out (return None) if no speech in timeout_s seconds (when set)
     """
 
     def __init__(self, threshold: float = 0.02, cfg: Optional[AudioConfig] = None):
@@ -201,8 +276,8 @@ class CommandRecorder:
         # Convert normalised threshold to int16 amplitude
         self._amp_thr = int(threshold * 32768) if threshold <= 1.0 else int(threshold)
 
-    def record(self) -> Optional[bytes]:
-        """Return WAV bytes of the command."""
+    def record(self, timeout_s: Optional[float] = None) -> Optional[bytes]:
+        """Return WAV bytes of the command, or None on timeout."""
         import sounddevice as sd
         import time
 
@@ -216,6 +291,7 @@ class CommandRecorder:
 
         buf            = []
         speech_chunks  = 0
+        wait_started   = time.monotonic()
 
         with sd.InputStream(
             samplerate=sr,
@@ -225,22 +301,20 @@ class CommandRecorder:
             device=cfg.device_index,
         ) as stream:
             
-            # Step 1: Wait for speech endlessly
+            # Step 1: Wait for speech (or timeout)
             while True:
+                if timeout_s is not None and (time.monotonic() - wait_started) >= timeout_s:
+                    return None
                 data, _ = stream.read(ch_sz)
                 chunk = data.reshape(-1)
                 amp = int(np.abs(chunk).max())
-                
-                # Print roughly a few times a second so it's readable
-                if int(time.time() * 10) % 5 == 0:
-                    print(f"[AUDIO LEVEL]: {amp}", flush=True)
                 
                 if amp > self._amp_thr:
                     print("[RECORDING START]", flush=True)
                     try:
                         import winsound
                         winsound.Beep(1500, 200)
-                    except:
+                    except Exception:
                         pass
                     buf.append(chunk.copy())
                     break
@@ -296,6 +370,6 @@ class CommandRecorder:
 
 __all__ = [
     "AudioConfig", "NoiseCalibrator",
-    "WakeDetector", "CommandRecorder",
+    "SapiWakeDetector", "WakeDetector", "CommandRecorder",
     "to_wav_bytes",
 ]

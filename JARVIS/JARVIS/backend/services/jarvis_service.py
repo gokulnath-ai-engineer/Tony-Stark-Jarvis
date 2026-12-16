@@ -68,10 +68,10 @@ class JarvisService:
 
         try:
             self.stt = STTEngine(cfg=STTConfig(use_local=True))
-            logger.info("[Backend] STT engine initialised.")
+            logger.info("[Backend] STT engine initialised (%s).", ", ".join(self.stt.available_backends))
         except Exception as exc:
             self.stt = None
-            logger.warning("[Backend] Local STT unavailable; checking Groq Whisper fallback: %s", exc)
+            logger.warning("[Backend] STT unavailable; checking Groq Whisper fallback: %s", exc)
 
         logger.info("[Backend] JARVIS pipeline connected.")
 
@@ -166,6 +166,42 @@ class JarvisService:
             "confidence": min_conf,
         }
 
+    def assign_task(self, task_text: str, user_id: str, db: Session) -> dict:
+        if not task_text.strip():
+            return {"status": "error", "error": "Empty task description."}
+
+        self._ensure_user_exists(user_id, db)
+
+        def llm_fn(prompt: str) -> str:
+            from intent_parser import IntentResult
+
+            dummy = IntentResult(intent="llm_chat", raw=prompt, confidence=0.5)
+            decision = self.brain.decide(dummy, prompt, memory=self.memory)
+            return decision.response or ""
+
+        record = self.executor.task_runner.execute_work(task_text, llm_fn=llm_fn)
+        try:
+            conv = Conversation(
+                user_id=user_id,
+                message=f"[TASK] {task_text}",
+                response=record.result,
+                intent="autonomous_task",
+                confidence=1.0 if record.status == "completed" else 0.5,
+            )
+            db.add(conv)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            logger.warning("[DB] Failed to log task conversation: %s", exc)
+
+        return {"status": "success", "task": record.to_dict()}
+
+    def list_tasks(self) -> list:
+        return self.executor.task_runner.list_tasks()
+
+    def list_plugins(self) -> list:
+        return self.executor.task_runner.plugins.list_plugins()
+
     def _transcribe_with_groq(self, audio_bytes: bytes) -> str:
         api_key = os.getenv("GROQ_API_KEY") or GROQ_API_KEY
         if not api_key or api_key.startswith("your_"):
@@ -218,10 +254,15 @@ class JarvisService:
             return {"status": "error", "error": str(exc)}
 
     def get_runtime_status(self) -> dict:
+        from task_runner import get_lan_ips
+        import autostart
+
         cpu_percent = None
         mem_used_gb = None
         mem_total_gb = None
         mem_percent = None
+        battery_percent = None
+        battery_plugged = None
         try:
             import psutil
 
@@ -230,6 +271,10 @@ class JarvisService:
             mem_used_gb = round((vm.total - vm.available) / (1024 ** 3), 1)
             mem_total_gb = round(vm.total / (1024 ** 3), 1)
             mem_percent = round(vm.percent, 1)
+            bat = psutil.sensors_battery()
+            if bat is not None:
+                battery_percent = round(bat.percent, 0)
+                battery_plugged = bool(bat.power_plugged)
         except Exception:
             pass
 
@@ -254,10 +299,15 @@ class JarvisService:
             "memory_used_gb": mem_used_gb,
             "memory_total_gb": mem_total_gb,
             "memory_percent": mem_percent,
+            "battery_percent": battery_percent,
+            "battery_plugged": battery_plugged,
             "uptime_seconds": int(time.time() - self.started_at),
             "llm_backend": llm_backend,
             "stt_available": stt_available,
+            "stt_backends": self.stt.available_backends if self.stt else [],
             "personality_mode": self.personality.mode if self.personality else "companion",
+            "lan_ips": get_lan_ips(),
+            "autostart_enabled": autostart.is_installed(),
         }
 
     def get_greeting(self) -> str:

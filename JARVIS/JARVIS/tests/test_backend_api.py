@@ -10,6 +10,7 @@ if str(JARVIS_ROOT) not in sys.path:
 from backend.main import app  # noqa: E402
 from brain import BrainOrchestrator  # noqa: E402
 from intent_parser import IntentParser  # noqa: E402
+from stt_engine import STTConfig, STTEngine  # noqa: E402
 
 
 client = TestClient(app)
@@ -29,6 +30,8 @@ def test_root_and_health():
     assert "uptime_seconds" in data
     assert "llm_backend" in data
     assert "stt_available" in data
+    assert "lan_ips" in data
+    assert "autostart_enabled" in data
 
 
 def test_chat_command_history_and_clear():
@@ -36,7 +39,7 @@ def test_chat_command_history_and_clear():
 
     time_res = client.post(
         "/api/v1/chat",
-        json={"text": "what time is it", "user_id": TEST_USER},
+        json={"text": "hey dude what time is it", "user_id": TEST_USER},
     )
     assert time_res.status_code == 200
     time_data = time_res.json()
@@ -57,7 +60,7 @@ def test_chat_command_history_and_clear():
     assert history_res.status_code == 200
     rows = history_res.json()
     assert len(rows) == 2
-    assert rows[0]["message"] == "what time is it"
+    assert rows[0]["message"] == "hey dude what time is it"
     assert rows[1]["message"] == "system info"
 
     clear_res = client.delete(f"/api/v1/history/{TEST_USER}")
@@ -70,11 +73,24 @@ def test_empty_chat_rejected():
     assert res.status_code == 400
 
 
-def test_intent_parser_and_brain_retry():
+def test_intent_parser_wake_words_and_new_intents():
     parser = IntentParser()
+
     hi_intent = parser.parse("hi")
     assert hi_intent.intent == "llm_chat"
     assert hi_intent.confidence >= 0.9
+
+    wake_time = parser.parse("hey dude what time is it")
+    assert wake_time.intent == "get_time"
+
+    wake_bat = parser.parse("hyy dude battery status")
+    assert wake_bat.intent == "battery_status"
+
+    org = parser.parse("organize downloads")
+    assert org.intent == "organize_downloads"
+
+    plug = parser.parse("bitcoin price")
+    assert plug.intent == "plugin_command"
 
     compound = parser.parse_multi("what time is it and what is the date")
     assert [i.intent for i in compound] == ["get_time", "get_date"]
@@ -82,3 +98,44 @@ def test_intent_parser_and_brain_retry():
     brain = BrainOrchestrator()
     assert brain._llm is None
     assert brain._llm_init_attempted is False
+
+
+def test_tasks_plugins_mobile_and_ws():
+    plugins_res = client.get("/api/v1/plugins")
+    assert plugins_res.status_code == 200
+    assert len(plugins_res.json()["plugins"]) >= 4
+
+    mobile_res = client.get("/api/v1/mobile/info")
+    assert mobile_res.status_code == 200
+    mdata = mobile_res.json()
+    assert mdata["mobile_url"].startswith("http://")
+    assert mdata["ws_url"].startswith("ws://")
+    assert mdata["qr_svg_data_uri"].startswith("data:image/svg+xml;base64,")
+
+    task_res = client.post(
+        "/api/v1/tasks",
+        json={"task": "bitcoin price", "user_id": TEST_USER},
+    )
+    assert task_res.status_code == 200
+    tdata = task_res.json()["task"]
+    assert tdata["status"] == "completed"
+    assert tdata["result"]
+
+    list_res = client.get("/api/v1/tasks")
+    assert list_res.status_code == 200
+    assert len(list_res.json()["tasks"]) >= 1
+
+    with client.websocket_connect("/ws") as ws:
+        status_msg = ws.receive_json()
+        assert status_msg["type"] == "status"
+        ws.send_json({"type": "command", "text": "what time is it", "user_id": TEST_USER})
+        reply = ws.receive_json()
+        assert reply["type"] == "response"
+        assert reply["data"]["intent"] == "get_time"
+
+    client.delete(f"/api/v1/history/{TEST_USER}")
+
+
+def test_stt_engine_has_fallback_backends():
+    stt = STTEngine(cfg=STTConfig(use_local=True))
+    assert len(stt.available_backends) >= 1
