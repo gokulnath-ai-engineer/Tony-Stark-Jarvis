@@ -50,6 +50,7 @@ pvporcupine    # for Picovoice wake word (alternative)
 sqlalchemy
 python-multipart
 
-# MySQL Backend Support
+# MySQL & Auth Support
 pymysql
 cryptography
+PyJWT

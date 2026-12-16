@@ -32,16 +32,19 @@ SECURITY_DIR: Path = PROJECT_ROOT / "security"
 
 def _load_env() -> None:
     """
-    Load variables from a .env file in the project root if present.
+    Load variables from .env in JARVIS/JARVIS or the repository root if present.
 
     This is safe to call multiple times; later calls are no-ops.
     """
-    env_path = PROJECT_ROOT / ".env"
-    if env_path.exists():
-        load_dotenv(dotenv_path=env_path, override=False)
+    for env_path in (PROJECT_ROOT / ".env", PROJECT_ROOT.parent.parent / ".env"):
+        if env_path.exists():
+            load_dotenv(dotenv_path=env_path, override=False)
 
 
 _load_env()
+
+
+OWNER: str = os.getenv("JARVIS_OWNER", "Sir").strip() or "Sir"
 
 
 def env_str(key: str, default: Optional[str] = None) -> Optional[str]:

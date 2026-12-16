@@ -76,7 +76,7 @@ class OllamaAgent:
 
         try:
             logger.debug("[Ollama] Sending request to %s", self._config.base_url)
-            response = requests.post(self._config.base_url, json=payload, timeout=12)
+            response = requests.post(self._config.base_url, json=payload, timeout=45)
             response.raise_for_status()
             data = response.json()
             reply = data.get("message", {}).get("content", "").strip()
@@ -86,7 +86,7 @@ class OllamaAgent:
             logger.error("[Ollama] Cannot connect. Is Ollama running?")
             return "Sir, Ollama is offline. Please run: ollama serve"
         except requests.exceptions.Timeout:
-            logger.error("[Ollama] Request timed out after 12s.")
+            logger.error("[Ollama] Request timed out after 45s.")
             return "Sir, the local model is taking too long. It may be busy."
         except Exception as exc:
             logger.error("[Ollama] Unexpected error: %s", exc)

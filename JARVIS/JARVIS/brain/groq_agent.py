@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from typing import List, Mapping, Sequence
 
@@ -37,13 +38,14 @@ class GroqAgent:
             raise GroqAgentError(
                 "groq Python client is required. Install with `pip install groq`."
             )
-        if not GROQ_API_KEY:
+        api_key = (os.getenv("GROQ_API_KEY") or GROQ_API_KEY or "").strip()
+        if not api_key or api_key.startswith("your_"):
             raise GroqAgentError(
                 "GROQ_API_KEY is not set. Add it to your .env before using the brain."
             )
 
         self._config = config or GroqAgentConfig()
-        self._client = Groq(api_key=GROQ_API_KEY)
+        self._client = Groq(api_key=api_key)
 
     def complete(
         self,

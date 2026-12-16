@@ -287,3 +287,113 @@ input[type="text"]:focus {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--jarvis-accent);
 }
+
+.status-dot.offline {
+  background: #ff4b2b;
+  animation: none;
+}
+
+.mono-sub {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: #4db8ff;
+}
+
+.panel-line {
+  font-size: 0.76rem;
+  margin-bottom: 0.35rem;
+  font-family: var(--font-mono);
+}
+
+.scanner-bar {
+  margin-top: 10px;
+  height: 70px;
+  width: 100%;
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.scanner-beam {
+  height: 100%;
+  width: 60%;
+  background: linear-gradient(90deg, transparent, var(--jarvis-accent));
+  animation: scan 2s linear infinite;
+}
+
+@keyframes scan {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(200%); }
+}
+
+.quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.quick-btn {
+  background: rgba(0, 242, 255, 0.08);
+  border: 1px solid var(--jarvis-border);
+  color: var(--jarvis-text);
+  padding: 0.45rem 0.65rem;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.quick-btn:hover:not(:disabled),
+.quick-btn.active {
+  background: rgba(0, 242, 255, 0.2);
+  border-color: var(--jarvis-accent);
+}
+
+.quick-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.message-meta {
+  font-size: 0.65rem;
+  margin-bottom: 2px;
+  opacity: 0.65;
+  text-transform: uppercase;
+}
+
+.logs-panel {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.logs-body {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: rgba(0, 242, 255, 0.75);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.log-line {
+  word-break: break-word;
+}
+
+.send-btn {
+  background: none;
+  border: none;
+  color: var(--jarvis-accent);
+  cursor: pointer;
+  font-size: 1.25rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.send-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

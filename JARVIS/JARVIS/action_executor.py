@@ -20,13 +20,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, List
 
+from config import OWNER
 from intent_parser import IntentResult, KNOWN_SITES
 from device_manager import DeviceManager
 from memory import Memory, Contact, Note
 
 logger = logging.getLogger("JARVIS.Executor")
-
-OWNER = "Dhayalan"
 
 
 class ActionExecutor:

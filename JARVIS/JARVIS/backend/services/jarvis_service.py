@@ -1,5 +1,8 @@
+import io
 import logging
+import os
 import sys
+import time
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -10,6 +13,7 @@ if str(root_dir) not in sys.path:
 
 from action_executor import ActionExecutor
 from brain import BrainOrchestrator
+from config import GROQ_API_KEY, OWNER
 from device_manager import DeviceManager
 from intent_parser import IntentParser
 from memory import get_memory
@@ -26,13 +30,14 @@ logging.basicConfig(level=logging.INFO)
 class JarvisService:
     def __init__(self):
         logger.info("[Backend] Starting JARVIS Intelligence Service Core...")
+        self.started_at = time.time()
         self.memory = get_memory()
         self.dm = DeviceManager()
         self.dm.connect_all()
         self.brain = BrainOrchestrator()
         self.personality = PersonalityEngine(
             mode=self.memory.preference("personality_mode", "companion"),
-            owner="Dhayalan",
+            owner=OWNER,
         )
         self.parser = IntentParser()
         self.scheduler = Scheduler(
@@ -66,7 +71,7 @@ class JarvisService:
             logger.info("[Backend] STT engine initialised.")
         except Exception as exc:
             self.stt = None
-            logger.warning("[Backend] STT unavailable. Voice endpoint will stay disabled: %s", exc)
+            logger.warning("[Backend] Local STT unavailable; checking Groq Whisper fallback: %s", exc)
 
         logger.info("[Backend] JARVIS pipeline connected.")
 
@@ -161,19 +166,49 @@ class JarvisService:
             "confidence": min_conf,
         }
 
+    def _transcribe_with_groq(self, audio_bytes: bytes) -> str:
+        api_key = os.getenv("GROQ_API_KEY") or GROQ_API_KEY
+        if not api_key or api_key.startswith("your_"):
+            return ""
+        try:
+            from groq import Groq
+
+            client = Groq(api_key=api_key)
+            audio_file = io.BytesIO(audio_bytes)
+            audio_file.name = "voice.webm"
+            transcript = client.audio.transcriptions.create(
+                file=("voice.webm", audio_file.read()),
+                model="whisper-large-v3-turbo",
+            )
+            return (getattr(transcript, "text", "") or "").strip()
+        except Exception as exc:
+            logger.warning("[Backend] Groq Whisper fallback failed: %s", exc)
+            return ""
+
     def process_voice(self, audio_bytes: bytes, user_id: str, db: Session) -> dict:
-        if self.stt is None:
-            return {
-                "status": "error",
-                "error": "Speech-to-text is not available on this backend yet.",
-            }
+        if not audio_bytes:
+            return {"status": "error", "error": "Empty audio upload."}
+
+        text = ""
+        if self.stt is not None:
+            try:
+                stt_result = self.stt.transcribe(audio_bytes)
+                text = (stt_result.text or "").strip()
+            except Exception as exc:
+                logger.warning("[Backend] Local STT failed: %s", exc)
+
+        if not text:
+            text = self._transcribe_with_groq(audio_bytes)
+
+        if not text:
+            if self.stt is None and not (os.getenv("GROQ_API_KEY") or GROQ_API_KEY):
+                return {
+                    "status": "error",
+                    "error": "Speech-to-text is unavailable (install faster-whisper or set GROQ_API_KEY).",
+                }
+            return {"status": "error", "error": "Audio indiscernible or empty."}
 
         try:
-            stt_result = self.stt.transcribe(audio_bytes)
-            text = stt_result.text
-            if not text or len(text) < 2:
-                return {"status": "error", "error": "Audio indiscernible or empty"}
-
             logger.info("[Backend] Voice extracted: %r", text)
             result = self.process_input(text, user_id, db)
             result["text_transcribed"] = text
@@ -181,6 +216,49 @@ class JarvisService:
         except Exception as exc:
             logger.error("[Backend] Audio pipeline crash: %s", exc)
             return {"status": "error", "error": str(exc)}
+
+    def get_runtime_status(self) -> dict:
+        cpu_percent = None
+        mem_used_gb = None
+        mem_total_gb = None
+        mem_percent = None
+        try:
+            import psutil
+
+            cpu_percent = round(psutil.cpu_percent(interval=None), 1)
+            vm = psutil.virtual_memory()
+            mem_used_gb = round((vm.total - vm.available) / (1024 ** 3), 1)
+            mem_total_gb = round(vm.total / (1024 ** 3), 1)
+            mem_percent = round(vm.percent, 1)
+        except Exception:
+            pass
+
+        llm_backend = "offline"
+        try:
+            if self.brain._ollama_available():
+                llm_backend = "ollama"
+            elif (os.getenv("GROQ_API_KEY") or GROQ_API_KEY or "").strip() and not (
+                (os.getenv("GROQ_API_KEY") or GROQ_API_KEY or "").startswith("your_")
+            ):
+                llm_backend = "groq"
+        except Exception:
+            pass
+
+        groq_key = (os.getenv("GROQ_API_KEY") or GROQ_API_KEY or "").strip()
+        stt_available = self.stt is not None or (
+            bool(groq_key) and not groq_key.startswith("your_")
+        )
+
+        return {
+            "cpu_percent": cpu_percent,
+            "memory_used_gb": mem_used_gb,
+            "memory_total_gb": mem_total_gb,
+            "memory_percent": mem_percent,
+            "uptime_seconds": int(time.time() - self.started_at),
+            "llm_backend": llm_backend,
+            "stt_available": stt_available,
+            "personality_mode": self.personality.mode if self.personality else "companion",
+        }
 
     def get_greeting(self) -> str:
         import datetime

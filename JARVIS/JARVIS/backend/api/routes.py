@@ -63,13 +63,28 @@ def history_endpoint(user_id: str, db: Session = Depends(get_db)):
         history = (
             db.query(Conversation)
             .filter(Conversation.user_id == user_id)
-            .order_by(Conversation.timestamp.desc())
+            .order_by(Conversation.timestamp.desc(), Conversation.id.desc())
             .limit(20)
             .all()
         )
         return history[::-1]
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Database retrieval error: {exc}")
+
+
+@router.delete("/history/{user_id}")
+def clear_history_endpoint(user_id: str, db: Session = Depends(get_db)):
+    try:
+        deleted = (
+            db.query(Conversation)
+            .filter(Conversation.user_id == user_id)
+            .delete(synchronize_session=False)
+        )
+        db.commit()
+        return {"status": "success", "deleted": deleted}
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Database clear error: {exc}")
 
 
 @router.get("/health")
@@ -84,8 +99,10 @@ def health_endpoint():
     except Exception as exc:
         db_status = f"error: {exc}"
 
+    runtime = jarvis_core.get_runtime_status()
     return {
         "status": "online",
         "database": db_status,
         "greeting": jarvis_core.get_greeting(),
+        **runtime,
     }

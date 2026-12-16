@@ -25,12 +25,15 @@ from typing import Optional
 logger = logging.getLogger("JARVIS.AppControl")
 
 # ─── Hardcoded known paths (checked first for speed) ─────────────────────────
+_LOCAL_APPDATA = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+_ROAMING_APPDATA = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+
 _KNOWN = {
     # Browsers
     "chrome": [
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        r"C:\Users\dhaya\AppData\Local\Google\Chrome\Application\chrome.exe",
+        os.path.join(_LOCAL_APPDATA, r"Google\Chrome\Application\chrome.exe"),
     ],
     "google chrome": ["chrome"],   # alias
     "edge": [
@@ -44,12 +47,12 @@ _KNOWN = {
     ],
     "brave": [
         r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
-        r"C:\Users\dhaya\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe",
+        os.path.join(_LOCAL_APPDATA, r"BraveSoftware\Brave-Browser\Application\brave.exe"),
     ],
 
     # Development
     "vscode": [
-        r"C:\Users\dhaya\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+        os.path.join(_LOCAL_APPDATA, r"Programs\Microsoft VS Code\Code.exe"),
         r"C:\Program Files\Microsoft VS Code\Code.exe",
     ],
     "vs code": ["vscode"],
@@ -68,7 +71,7 @@ _KNOWN = {
         r"C:\Program Files\Git\git-bash.exe",
     ],
     "postman": [
-        r"C:\Users\dhaya\AppData\Local\Postman\Postman.exe",
+        os.path.join(_LOCAL_APPDATA, r"Postman\Postman.exe"),
     ],
 
     # XAMPP
@@ -85,7 +88,7 @@ _KNOWN = {
     ],
     "dbeaver": [
         r"C:\Program Files\DBeaver\dbeaver.exe",
-        r"C:\Users\dhaya\AppData\Local\DBeaver\dbeaver.exe",
+        os.path.join(_LOCAL_APPDATA, r"DBeaver\dbeaver.exe"),
     ],
 
     # Office
@@ -105,14 +108,14 @@ _KNOWN = {
         r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE",
     ],
     "teams": [
-        r"C:\Users\dhaya\AppData\Local\Microsoft\Teams\Update.exe",
+        os.path.join(_LOCAL_APPDATA, r"Microsoft\Teams\Update.exe"),
         r"C:\Program Files\Microsoft\Teams\current\Teams.exe",
     ],
 
     # Media
     "spotify": [
-        r"C:\Users\dhaya\AppData\Roaming\Spotify\Spotify.exe",
-        r"C:\Users\dhaya\AppData\Local\Microsoft\WindowsApps\Spotify.exe",
+        os.path.join(_ROAMING_APPDATA, r"Spotify\Spotify.exe"),
+        os.path.join(_LOCAL_APPDATA, r"Microsoft\WindowsApps\Spotify.exe"),
     ],
     "vlc": [
         r"C:\Program Files\VideoLAN\VLC\vlc.exe",

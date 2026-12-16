@@ -112,6 +112,14 @@ def _rule_parse(t: str, raw: str) -> Optional[IntentResult]:  # noqa: C901
 
     print(f"  [INTENT PARSE] Input: '{t}'", flush=True)
 
+    # ── FAST-PATH SMALL TALK / CONVERSATION ──────────────────────────────────
+    if t in {
+        "hi", "hello", "hey", "yo", "good morning", "good afternoon",
+        "good evening", "good night", "how are you", "who are you",
+        "what is your name", "what's your name", "thanks", "thank you",
+    }:
+        return IntentResult(intent="llm_chat", raw=raw, confidence=0.95)
+
     # ── STOP ──────────────────────────────────────────────────────────────────
     if any(t == p or t.startswith(p + " ") for p in STOP_PHRASES):
         return IntentResult(intent="stop", raw=raw, confidence=1.0)

@@ -1,11 +1,15 @@
 import os
+from pathlib import Path
 import uvicorn
 import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
-load_dotenv()
+_JARVIS_DIR = Path(__file__).resolve().parent.parent
+for _env_file in (_JARVIS_DIR / ".env", _JARVIS_DIR.parent.parent / ".env"):
+    if _env_file.exists():
+        load_dotenv(dotenv_path=_env_file, override=False)
 logging.basicConfig(level=logging.INFO)
 
 from backend.database.db import engine, Base

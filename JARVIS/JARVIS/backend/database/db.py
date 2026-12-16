@@ -1,9 +1,15 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
 import pymysql
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
+
+_JARVIS_DIR = Path(__file__).resolve().parent.parent.parent
+for _env_file in (_JARVIS_DIR / ".env", _JARVIS_DIR.parent.parent / ".env"):
+    if _env_file.exists():
+        load_dotenv(dotenv_path=_env_file, override=False)
 
 
 DB_HOST = os.getenv("DB_HOST", "localhost")

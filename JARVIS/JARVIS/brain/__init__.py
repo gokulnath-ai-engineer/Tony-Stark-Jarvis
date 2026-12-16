@@ -171,8 +171,7 @@ class BrainOrchestrator:
             return False
 
     def _get_llm(self) -> Optional[Any]:
-        if self._llm is None and not self._llm_init_attempted:
-            self._llm_init_attempted = True
+        if self._llm is None:
             if self._ollama_available():
                 try:
                     self._llm = OllamaAgent()
@@ -187,9 +186,12 @@ class BrainOrchestrator:
                 self._llm = GroqAgent()
                 logger.info("[Brain] Groq LLM agent initialised as fallback.")
             except GroqAgentError as e:
-                logger.warning("[Brain] Groq unavailable: %s", e)
+                if not self._llm_init_attempted:
+                    logger.warning("[Brain] Groq unavailable: %s", e)
             except Exception as e:
-                logger.warning("[Brain] Groq init failed: %s", e)
+                if not self._llm_init_attempted:
+                    logger.warning("[Brain] Groq init failed: %s", e)
+            self._llm_init_attempted = True
         return self._llm
 
     # ── Main decision entry point ──────────────────────────────────────────────

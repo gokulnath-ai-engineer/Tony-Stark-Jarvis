@@ -41,11 +41,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger("JARVIS.Main")
 
+from config import OWNER
+
 # Suppress noisy third-party loggers
 for _lib in ("httpx", "httpcore", "groq", "openai", "urllib3", "pyttsx3"):
     logging.getLogger(_lib).setLevel(logging.WARNING)
-
-OWNER = "Dhayalan"
 
 # ══════════════════════════════════════════════════════════════════════════════
 # BANNER
