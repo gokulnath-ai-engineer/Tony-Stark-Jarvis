@@ -35,11 +35,13 @@ pyautogui
 pygetwindow
 psutil
 
-# ── System ────────────────────────────────────────────────────────────────────
+# ── System & Office Docs ──────────────────────────────────────────────────────
 apscheduler
 reportlab
 python-docx
+python-pptx
 openpyxl
+beautifulsoup4
 yt-dlp
 
 # ── Optional / extra ─────────────────────────────────────────────────────────

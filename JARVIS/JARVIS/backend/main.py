@@ -1,6 +1,8 @@
+import asyncio
 import json
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Set
 
@@ -28,10 +30,28 @@ try:
 except Exception as e:
     logging.error(f"[Backend] SQL Configuration Interrupted: {e}")
 
+_app_loop = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global _app_loop
+    _app_loop = asyncio.get_running_loop()
+
+    def _broadcast_sync(payload: dict) -> None:
+        if _app_loop and not _app_loop.is_closed():
+            asyncio.run_coroutine_threadsafe(ws_manager.broadcast(payload), _app_loop)
+
+    jarvis_core.set_ws_broadcast(_broadcast_sync)
+    yield
+    jarvis_core.set_ws_broadcast(None)
+
+
 app = FastAPI(
     title="JARVIS Core & Mobile HUD Backend",
     description="FastAPI orchestration serving JARVIS AI intelligence, task runner, WebSocket telemetry, and Mobile PWA.",
     version="2.5.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

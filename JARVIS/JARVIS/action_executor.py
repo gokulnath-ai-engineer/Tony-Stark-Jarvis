@@ -24,7 +24,7 @@ from config import OWNER
 from intent_parser import IntentResult, KNOWN_SITES
 from device_manager import DeviceManager
 from memory import Memory, Contact, Note
-from task_runner import AutonomousTaskRunner
+from task_runner import AutonomousTaskRunner, is_payment_or_banking_request
 
 logger = logging.getLogger("JARVIS.Executor")
 
@@ -83,6 +83,9 @@ class ActionExecutor:
         logger.info("[Executor] DISPATCH intent=%s targets=%s query=%r", i, intent.targets, q)
         print(f"  [DISPATCH] intent={i} targets={intent.targets} query={q!r}", flush=True)
 
+        if is_payment_or_banking_request(raw) or i == "payment_blocked":
+            return "I cannot make payments or touch banking, Mr. Red."
+
         # ── STOP ──────────────────────────────────────────────────────────────
         if i == "stop":
             return "__STOP__"
@@ -114,7 +117,8 @@ class ActionExecutor:
         if i == "media_prev":
             return self.task_runner.media_control("prev")
         if i == "organize_downloads":
-            return self.task_runner.organize_downloads()
+            res = self.task_runner.organize_files("Downloads")
+            return res["message"] if isinstance(res, dict) else str(res)
         if i == "list_files":
             return self.task_runner.list_files(q or "Desktop")
         if i == "find_file":

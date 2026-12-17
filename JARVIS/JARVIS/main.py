@@ -164,9 +164,9 @@ def _boot_intent_parser():
     return IntentParser()
 
 
-def _boot_brain():
+def _boot_brain(connectivity_monitor=None):
     from brain import BrainOrchestrator
-    return BrainOrchestrator()
+    return BrainOrchestrator(connectivity_monitor=connectivity_monitor)
 
 
 def _boot_personality(memory):
@@ -269,8 +269,19 @@ def main(argv=None) -> None:
     memory      = _try("Memory",        _boot_memory)
     dm          = _try("Devices",       _boot_devices)
     parser      = _try("IntentParser",  _boot_intent_parser)
-    brain       = _try("Brain",         _boot_brain)
+
+    from connectivity import ConnectivityMonitor
+    connectivity = ConnectivityMonitor(interval_s=5.0)
+    brain       = _try("Brain",         lambda: _boot_brain(connectivity))
     personality = _try("Personality",   lambda: _boot_personality(memory))
+
+    def _on_conn_change(online: bool, announcement: str):
+        if brain:
+            brain.switch_connectivity(online)
+        _speak(tts, announcement)
+
+    connectivity.register_callback(_on_conn_change)
+    connectivity.start()
 
     # Scheduler needs a speak function — wire it up now that TTS is ready
     def _sched_speak(text: str):
@@ -278,6 +289,11 @@ def main(argv=None) -> None:
 
     scheduler = _try("Scheduler", lambda: _boot_scheduler(_sched_speak))
     executor  = _try("Executor",  lambda: _boot_executor(dm, memory, brain, personality, scheduler))
+    if executor and hasattr(executor, "task_runner"):
+        executor.task_runner.set_connectivity_monitor(connectivity)
+        executor.task_runner.set_update_callback(
+            lambda rec, msg: _speak(tts, msg) if msg else None
+        )
     if scheduler and executor:
         scheduler.set_executor(executor)
         if memory:
@@ -425,11 +441,37 @@ def main(argv=None) -> None:
                             pass
 
             # ── STAGE 3: Multi-Command Intent Parsing (Phase 2) ──────────────
+            lowered_cmd = user_text.strip().lower()
+            if executor and hasattr(executor, "task_runner"):
+                if lowered_cmd in {"jarvis stop", "stop task", "cancel task", "stop"} and executor.task_runner.has_active_task():
+                    executor.task_runner.cancel_active_tasks()
+                    _speak(tts, "Task cancelled, Mr. Red.")
+                    continue
+                waiting = executor.task_runner.get_waiting_confirmation_task()
+                if waiting is not None:
+                    if lowered_cmd in {"yes", "confirm", "approve", "proceed", "ok", "okay"}:
+                        executor.task_runner.confirm_task(waiting.id, True)
+                        _speak(tts, "Confirmed, Mr. Red.")
+                        continue
+                    if lowered_cmd in {"no", "cancel", "deny", "reject"}:
+                        executor.task_runner.confirm_task(waiting.id, False)
+                        _speak(tts, "Cancelled, Mr. Red.")
+                        continue
+
             if parser:
                 intents = parser.parse_multi(user_text)
             else:
                 from intent_parser import IntentResult
                 intents = [IntentResult(intent="llm_chat", raw=user_text, confidence=0.5)]
+
+            if executor and hasattr(executor, "task_runner") and any(i.intent == "autonomous_task" for i in intents):
+                _speak(tts, "On it, Mr. Red")
+                executor.task_runner.start_background_task(
+                    user_text,
+                    llm_fn=executor._llm,
+                    auto_confirm=False,
+                )
+                continue
 
             logger.info("[Main] Parsed %d intent(s).", len(intents))
 

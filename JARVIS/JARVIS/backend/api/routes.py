@@ -13,6 +13,7 @@ from backend.schemas.request import (
     ChatRequest,
     CommandRequest,
     TaskAssignRequest,
+    TaskConfirmRequest,
 )
 from backend.schemas.response import ConversationHistory, JarvisResponse
 from backend.services.jarvis_service import jarvis_core
@@ -123,10 +124,53 @@ def list_tasks_endpoint():
 
 @router.post("/tasks")
 def assign_task_endpoint(req: TaskAssignRequest, db: Session = Depends(get_db)):
-    result = jarvis_core.assign_task(req.task, req.user_id, db)
+    result = jarvis_core.assign_task(
+        req.task,
+        req.user_id,
+        db,
+        background=True,
+        auto_confirm=req.auto_confirm,
+    )
     if result.get("status") == "error":
         raise HTTPException(status_code=400, detail=result.get("error"))
     return result
+
+
+@router.get("/tasks/{task_id}")
+def get_task_endpoint(task_id: str):
+    task = jarvis_core.task_runner.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found.")
+    return {"status": "success", "task": task}
+
+
+@router.post("/tasks/{task_id}/confirm")
+def confirm_task_endpoint(task_id: str, req: TaskConfirmRequest):
+    res = jarvis_core.task_runner.confirm_task(task_id, req.approved)
+    if res.get("status") == "error":
+        raise HTTPException(status_code=400, detail=res.get("error"))
+    return res
+
+
+@router.post("/tasks/{task_id}/cancel")
+def cancel_task_endpoint(task_id: str):
+    res = jarvis_core.task_runner.cancel_task(task_id)
+    if res.get("status") == "error":
+        raise HTTPException(status_code=404, detail=res.get("error"))
+    return res
+
+
+@router.post("/tasks/{task_id}/undo")
+def undo_task_endpoint(task_id: str):
+    res = jarvis_core.task_runner.undo_task(task_id)
+    if res.get("status") == "error":
+        raise HTTPException(status_code=400, detail=res.get("error"))
+    return res
+
+
+@router.get("/events")
+def list_events_endpoint(after_id: int = 0):
+    return {"status": "success", "events": jarvis_core.get_events(after_id)}
 
 
 @router.get("/plugins")

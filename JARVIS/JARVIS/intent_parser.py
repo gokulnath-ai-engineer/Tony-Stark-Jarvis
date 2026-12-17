@@ -113,6 +113,11 @@ def _rule_parse(t: str, raw: str) -> Optional[IntentResult]:  # noqa: C901
 
     print(f"  [INTENT PARSE] Input: '{t}'", flush=True)
 
+    # ── BANKING / PAYMENTS HARD BLOCK ─────────────────────────────────────────
+    from task_runner import is_payment_or_banking_request
+    if is_payment_or_banking_request(raw):
+        return IntentResult(intent="payment_blocked", raw=raw, confidence=1.0)
+
     # ── FAST-PATH SMALL TALK / CONVERSATION ──────────────────────────────────
     if t in {
         "hi", "hello", "hey", "yo", "good morning", "good afternoon",
@@ -172,13 +177,16 @@ def _rule_parse(t: str, raw: str) -> Optional[IntentResult]:  # noqa: C901
     if m:
         return IntentResult(intent="find_file", query=m.group(1).strip(), raw=raw, confidence=0.95)
 
-    # ── AUTONOMOUS WORK / FILE CREATION / SCRIPTING ───────────────────────────
+    # ── AUTONOMOUS WORK / BIG TASKS ───────────────────────────────────────────
     if any(x in t for x in [
         "create a file", "create file", "write a file", "save a report",
         "create a report", "write a report", "generate a python", "write a python",
         "create a script", "run command", "run powershell", "execute task",
+        "word file", "word doc", ".docx", "powerpoint", "ppt", ".pptx",
+        "excel", "spreadsheet", ".xlsx", "web research", "research and summarize",
+        "write and run", "organize files", "organize folder",
     ]):
-        return IntentResult(intent="autonomous_task", query=raw, raw=raw, confidence=0.92)
+        return IntentResult(intent="autonomous_task", query=raw, raw=raw, confidence=0.95)
 
     # ── PLUGINS (SMART HOME, CRYPTO, FITNESS, STUDY MODE) ─────────────────────
     if any(x in t for x in [

@@ -818,3 +818,113 @@ footer {
     font-size: 0.8rem;
   }
 }
+
+.net-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-weight: bold;
+  font-size: 0.72rem;
+  letter-spacing: 1px;
+}
+
+.net-pill.online {
+  background: rgba(0, 212, 255, 0.18);
+  border: 1px solid var(--jarvis-blue);
+  color: var(--jarvis-blue);
+}
+
+.net-pill.offline {
+  background: rgba(255, 42, 75, 0.2);
+  border: 1px solid var(--jarvis-red);
+  color: #ff7b90;
+}
+
+.net-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0.3rem 0;
+}
+
+.plan-step {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: #cde7fa;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 0.18rem 0.38rem;
+  border-radius: 4px;
+}
+
+.plan-step.completed {
+  border-left: 2px solid var(--jarvis-blue);
+}
+
+.plan-step.failed,
+.plan-step.cancelled {
+  border-left: 2px solid var(--jarvis-red);
+  color: #ff98a8;
+}
+
+.plan-step.paused_offline,
+.plan-step.waiting_confirmation {
+  border-left: 2px solid #fbbf24;
+}
+
+.step-num {
+  color: var(--jarvis-blue);
+  font-weight: bold;
+}
+
+.step-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step-st {
+  opacity: 0.8;
+  text-transform: uppercase;
+  font-size: 0.58rem;
+}
+
+.confirm-bar {
+  margin-top: 0.3rem;
+  padding: 0.4rem;
+  border-radius: 6px;
+  background: rgba(255, 42, 75, 0.15);
+  border: 1px solid var(--jarvis-border-red);
+}
+
+.confirm-prompt {
+  font-size: 0.7rem;
+  margin-bottom: 0.35rem;
+  color: #ffd0d8;
+}
+
+.confirm-actions,
+.task-actions-row {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+}
+
+.stop-chip {
+  border-color: var(--jarvis-red);
+  background: rgba(255, 42, 75, 0.22);
+  color: #ff98a8;
+}

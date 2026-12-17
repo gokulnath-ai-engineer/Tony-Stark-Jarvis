@@ -150,18 +150,61 @@ class BrainOrchestrator:
     # NOTE: LLM-matched intents come back with 0.6+, so threshold must be < 0.6
     CONFIDENCE_THRESHOLD = 0.50
 
-    def __init__(self) -> None:
+    def __init__(self, connectivity_monitor: Optional[Any] = None) -> None:
         # Session-level ephemeral log (not used for LLM context — Memory is)
         self.bus             = MessageBus()
         self.learning_agent  = LearningAgent()
         self._llm: Optional[Any] = None
         self._llm_init_attempted = False
+        self._connectivity = connectivity_monitor
 
         # Clarification state: if we asked a clarification question,
         # store the pending partial intent so next user reply fills it in.
         self._pending_clarification: Optional[IntentResult] = None
 
-    # ── LLM lazy init ────────────────────────────────────────────────────────
+    # ── LLM lazy init & auto-connect switching ───────────────────────────────
+
+    def _offline_only(self) -> bool:
+        if os.getenv("JARVIS_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}:
+            return True
+        if self._connectivity is not None and not self._connectivity.online:
+            return True
+        return False
+
+    def switch_connectivity(self, online: bool) -> str:
+        """Switch active LLM seamlessly when internet state changes."""
+        self._llm = None
+        self._llm_init_attempted = False
+        if not online:
+            if self._ollama_available():
+                try:
+                    self._llm = OllamaAgent()
+                    logger.info("[Brain] Auto-switched to Ollama (offline).")
+                    return "ollama"
+                except Exception as exc:
+                    logger.warning("[Brain] Ollama switch failed: %s", exc)
+            return "offline"
+        llm = self._get_llm()
+        if isinstance(llm, GroqAgent):
+            return "groq"
+        if isinstance(llm, OllamaAgent):
+            return "ollama"
+        return "offline"
+
+    def active_llm_name(self) -> str:
+        if isinstance(self._llm, GroqAgent):
+            return "groq"
+        if isinstance(self._llm, OllamaAgent):
+            return "ollama"
+        if not self._offline_only():
+            try:
+                GroqAgent()
+                return "groq"
+            except Exception:
+                pass
+        if self._ollama_available():
+            return "ollama"
+        return "offline"
 
     def _ollama_available(self) -> bool:
         try:
@@ -175,8 +218,11 @@ class BrainOrchestrator:
             return False
 
     def _get_llm(self) -> Optional[Any]:
+        offline_only = self._offline_only()
+        if offline_only and isinstance(self._llm, GroqAgent):
+            self._llm = None
+
         if self._llm is None:
-            offline_only = os.getenv("JARVIS_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}
             if not offline_only:
                 try:
                     self._llm = GroqAgent()
@@ -192,7 +238,7 @@ class BrainOrchestrator:
             if self._ollama_available():
                 try:
                     self._llm = OllamaAgent()
-                    logger.info("[Brain] Ollama LLM agent initialised%s.", " (offline mode)" if offline_only else " as fallback")
+                    logger.info("[Brain] Ollama LLM agent initialised%s.", " (offline)" if offline_only else " as fallback")
                     return self._llm
                 except OllamaAgentError as e:
                     logger.warning("[Brain] Ollama fallback unavailable: %s", e)
@@ -235,7 +281,20 @@ class BrainOrchestrator:
                 intent = resolved
             self._pending_clarification = None
 
-        # ── 2. STOP ───────────────────────────────────────────────────────────
+        # ── 2. BANKING / PAYMENTS HARD BLOCK ──────────────────────────────────
+        from task_runner import is_payment_or_banking_request
+        if is_payment_or_banking_request(user_text) or intent.intent == "payment_blocked":
+            refusal = "I cannot make payments or touch banking, Mr. Red."
+            self._post_assistant(refusal)
+            return BrainDecision(
+                type="conversation",
+                intent=intent,
+                confidence=1.0,
+                response=refusal,
+                reason="Payments and banking are strictly blocked.",
+            )
+
+        # ── 3. STOP ───────────────────────────────────────────────────────────
         if intent.intent in self.STOP_INTENTS:
             return BrainDecision(
                 type="stop",

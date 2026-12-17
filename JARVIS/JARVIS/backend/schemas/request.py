@@ -12,6 +12,10 @@ class CommandRequest(BaseModel):
 class TaskAssignRequest(BaseModel):
     task: str
     user_id: str = "default_user"
+    auto_confirm: bool = False
+
+class TaskConfirmRequest(BaseModel):
+    approved: bool
 
 class AutoStartToggleRequest(BaseModel):
     enabled: bool

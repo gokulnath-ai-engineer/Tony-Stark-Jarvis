@@ -56,7 +56,7 @@ function App() {
     {
       id: 'init',
       sender: 'jarvis',
-      text: 'JARVIS Red-Blue Core online. Use the Listening Place on the left or assign work in the Work Place on the right.'
+      text: 'JARVIS Red-Blue Core online. Auto-Connect monitors internet every 5s. Assign Big Tasks in the Work Place or speak in the Listening Place.'
     }
   ])
   const [inputText, setInputText] = useState('')
@@ -78,6 +78,8 @@ function App() {
   ])
   const [systemStats, setSystemStats] = useState({
     backendOnline: false,
+    internetOnline: false,
+    connectionState: 'OFFLINE',
     cpu: '--',
     memory: '--',
     battery: '--',
@@ -98,6 +100,7 @@ function App() {
   const mediaRecorderRef = useRef(null)
   const audioChunksRef = useRef([])
   const voiceOutputRef = useRef(voiceOutput)
+  const lastEventIdRef = useRef(0)
 
   useEffect(() => {
     voiceOutputRef.current = voiceOutput
@@ -113,7 +116,7 @@ function App() {
   }, [])
 
   const speakText = useCallback((text) => {
-    if (!voiceOutputRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (!text || !voiceOutputRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       return
     }
     try {
@@ -144,6 +147,45 @@ function App() {
       // Ignore transient errors
     }
   }, [])
+
+  const handleServerEvent = useCallback((evt) => {
+    if (!evt || typeof evt.id !== 'number') return
+    if (evt.id <= lastEventIdRef.current) return
+    lastEventIdRef.current = evt.id
+
+    if (evt.type === 'connectivity') {
+      setSystemStats(prev => ({
+        ...prev,
+        internetOnline: Boolean(evt.online),
+        connectionState: evt.state || (evt.online ? 'ONLINE' : 'OFFLINE'),
+        llmBackend: evt.llm_backend || prev.llmBackend,
+        offlineMode: !evt.online
+      }))
+      if (evt.announcement) {
+        appendLog(`NET -> ${evt.announcement} (${String(evt.llm_backend || '').toUpperCase()})`)
+        setMessages(prev => [
+          ...prev,
+          { id: `evt-${evt.id}`, sender: 'jarvis', text: evt.announcement, intent: 'auto_connect' }
+        ])
+        speakText(evt.announcement)
+      }
+    } else if (evt.type === 'task_update') {
+      if (evt.task) {
+        setTasks(prev => {
+          const rest = prev.filter(t => t.id !== evt.task.id)
+          return [evt.task, ...rest].slice(0, 20)
+        })
+      }
+      if (evt.announcement) {
+        appendLog(`WORK -> ${evt.announcement}`)
+        setMessages(prev => [
+          ...prev,
+          { id: `evt-${evt.id}`, sender: 'jarvis', text: evt.announcement, intent: 'worker_update' }
+        ])
+        speakText(evt.announcement)
+      }
+    }
+  }, [appendLog, speakText])
 
   useEffect(() => {
     let active = true
@@ -180,6 +222,46 @@ function App() {
     }
   }, [appendLog, fetchTasks])
 
+  // WebSocket listener for real-time Auto-Connect & Big Task updates
+  useEffect(() => {
+    let ws = null
+    let closed = false
+    let retryTimer = null
+
+    const connectWs = () => {
+      if (closed) return
+      try {
+        const wsBase = API_BASE_URL.replace(/^http/, 'ws')
+        ws = new WebSocket(`${wsBase}/ws`)
+        ws.onmessage = (msgEvent) => {
+          try {
+            const data = JSON.parse(msgEvent.data)
+            if (data.type === 'connectivity' || data.type === 'task_update') {
+              handleServerEvent(data)
+            }
+          } catch {
+            // ignore malformed ws frame
+          }
+        }
+        ws.onclose = () => {
+          if (!closed) {
+            retryTimer = setTimeout(connectWs, 3000)
+          }
+        }
+      } catch {
+        retryTimer = setTimeout(connectWs, 3000)
+      }
+    }
+
+    connectWs()
+    return () => {
+      closed = true
+      if (retryTimer) clearTimeout(retryTimer)
+      if (ws) ws.close()
+    }
+  }, [handleServerEvent])
+
+  // Poll health + events every 2.5s (and tasks every 1.5s when tasks exist)
   useEffect(() => {
     const checkHealth = async () => {
       const started = performance.now()
@@ -198,6 +280,8 @@ function App() {
             : 'AC'
         setSystemStats({
           backendOnline: true,
+          internetOnline: Boolean(data.online),
+          connectionState: data.connection_state || (data.online ? 'ONLINE' : 'OFFLINE'),
           cpu: data.cpu_percent != null ? `${data.cpu_percent}%` : '--',
           memory: memText,
           battery: batText,
@@ -210,10 +294,19 @@ function App() {
           autostartEnabled: Boolean(data.autostart_enabled),
           uptime: formatUptime(data.uptime_seconds)
         })
+        if (Array.isArray(data.latest_events)) {
+          if (lastEventIdRef.current === 0 && data.latest_events.length > 0) {
+            lastEventIdRef.current = data.latest_events[data.latest_events.length - 1].id
+          } else {
+            data.latest_events.forEach(handleServerEvent)
+          }
+        }
       } catch {
         setSystemStats(prev => ({
           ...prev,
           backendOnline: false,
+          internetOnline: false,
+          connectionState: 'OFFLINE',
           network: 'offline',
           dbStatus: 'offline',
           llmBackend: 'offline'
@@ -222,9 +315,17 @@ function App() {
     }
 
     checkHealth()
-    const interval = setInterval(checkHealth, 5000)
+    const interval = setInterval(checkHealth, 2500)
     return () => clearInterval(interval)
-  }, [])
+  }, [handleServerEvent])
+
+  useEffect(() => {
+    const hasActive = tasks.some(t =>
+      ['queued', 'running', 'waiting_confirmation', 'paused_offline'].includes(t.status)
+    )
+    const interval = setInterval(fetchTasks, hasActive ? 1200 : 5000)
+    return () => clearInterval(interval)
+  }, [fetchTasks, tasks])
 
   const sendMessageText = useCallback(async (rawText, forceTask = false) => {
     const trimmed = rawText.trim()
@@ -266,17 +367,13 @@ function App() {
       }
 
       if (useTaskRunner && data.task) {
-        const taskRec = data.task
-        const stepsText = (taskRec.steps || []).join('\n')
-        const fullReply = stepsText
-          ? `${taskRec.result}\n\nSteps:\n${stepsText}`
-          : taskRec.result
-        appendLog(`WORK [${taskRec.status.toUpperCase()}] -> ${taskRec.title}`)
+        const ack = data.reply || 'On it, Mr. Red'
+        appendLog(`WORK QUEUED -> ${data.task.title}`)
         setMessages(prev => [
           ...prev,
-          { id: Date.now() + 1, sender: 'jarvis', text: fullReply, intent: 'worker_task' }
+          { id: Date.now() + 1, sender: 'jarvis', text: ack, intent: 'worker_task' }
         ])
-        speakText(taskRec.result)
+        speakText(ack)
         fetchTasks()
         return
       }
@@ -294,6 +391,7 @@ function App() {
         }
       ])
       speakText(replyText)
+      if (data.task) fetchTasks()
     } catch {
       appendLog('ERR <- Neural core unreachable.')
       setMessages(prev => [
@@ -309,6 +407,51 @@ function App() {
       setListenState(wakeActiveRef.current ? 'WAKE ACTIVE' : 'STANDBY')
     }
   }, [appendLog, fetchTasks, isSending, speakText, taskMode])
+
+  const handleConfirmTask = async (taskId, approved) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/tasks/${taskId}/confirm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved })
+      })
+      if (res.ok) {
+        appendLog(`WORK -> ${approved ? 'Confirmed' : 'Denied'} task ${taskId}`)
+        fetchTasks()
+      }
+    } catch {
+      appendLog('ERR <- Confirmation request failed.')
+    }
+  }
+
+  const handleCancelTask = async (taskId) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/tasks/${taskId}/cancel`, {
+        method: 'POST'
+      })
+      if (res.ok) {
+        appendLog(`WORK -> Cancelled task ${taskId}`)
+        fetchTasks()
+      }
+    } catch {
+      appendLog('ERR <- Cancel request failed.')
+    }
+  }
+
+  const handleUndoTask = async (taskId) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/tasks/${taskId}/undo`, {
+        method: 'POST'
+      })
+      if (res.ok) {
+        const data = await res.json()
+        appendLog(`UNDO -> Restored ${data.restored || 0} files`)
+        fetchTasks()
+      }
+    } catch {
+      appendLog('ERR <- Undo request failed.')
+    }
+  }
 
   // Continuous "Hey Dude" wake-word listener in Listening Place
   useEffect(() => {
@@ -355,7 +498,7 @@ function App() {
           awaitingCommand = true
           setListenState('LISTENING')
           appendLog('WAKE("Hey Dude") -> Listening for command...')
-          speakText('Yes Red, listening.')
+          speakText('Yes Mr. Red, listening.')
         }
       } else if (awaitingCommand) {
         awaitingCommand = false
@@ -425,7 +568,7 @@ function App() {
       })
       if (res.ok) {
         setMessages([
-          { id: 'init', sender: 'jarvis', text: 'History cleared. Ready for new work, Red.' }
+          { id: 'init', sender: 'jarvis', text: 'History cleared. Ready for new work, Mr. Red.' }
         ])
         appendLog('Conversation history cleared.')
       }
@@ -472,7 +615,7 @@ function App() {
 
     setIsSending(true)
     setListenState('WORKING')
-    appendLog('VOX -> Uploading audio to offline/local STT...')
+    appendLog('VOX -> Uploading audio to STT...')
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/voice`, {
         method: 'POST',
@@ -522,7 +665,7 @@ function App() {
       typeof window !== 'undefined' &&
       (window.SpeechRecognition || window.webkitSpeechRecognition)
 
-    if (SpeechRecognition && !systemStats.offlineMode) {
+    if (SpeechRecognition && systemStats.internetOnline) {
       try {
         const recognition = new SpeechRecognition()
         recognition.lang = 'en-US'
@@ -609,7 +752,7 @@ function App() {
           <div>
             <h1>JARVIS MK-II</h1>
             <span className="brand-sub">
-              OWNER: {String(systemStats.owner).toUpperCase()} • {systemStats.offlineMode ? 'OFFLINE CORE' : systemStats.llmBackend.toUpperCase()}
+              OWNER: {String(systemStats.owner).toUpperCase()} • LLM: {systemStats.llmBackend.toUpperCase()}
             </span>
           </div>
         </div>
@@ -639,9 +782,9 @@ function App() {
         </div>
 
         <div className="system-status">
-          <div className="status-item">
-            <div className={`status-dot blue ${systemStats.backendOnline ? '' : 'offline'}`}></div>
-            <span>API: {systemStats.backendOnline ? systemStats.network : 'OFFLINE'}</span>
+          <div className={`net-pill ${systemStats.internetOnline ? 'online' : 'offline'}`}>
+            <span className="net-dot"></span>
+            <span>{systemStats.connectionState}</span>
           </div>
           <div className="status-item">
             <div className="status-dot red"></div>
@@ -713,8 +856,8 @@ function App() {
         </div>
 
         <div className="panel">
-          <h3>Neural Core Status</h3>
-          <p className="panel-line">ENGINE: {systemStats.llmBackend.toUpperCase()} {systemStats.offlineMode ? '(LOCAL)' : ''}</p>
+          <h3>Auto-Connect Core</h3>
+          <p className="panel-line">NET: {systemStats.connectionState} ({systemStats.llmBackend.toUpperCase()})</p>
           <p className="panel-line">STT: {systemStats.sttAvailable ? 'READY' : 'BROWSER/CLI'}</p>
           <p className="panel-line">UPTIME: {systemStats.uptime}</p>
           <p className="panel-line">AUTO-BOOT: {systemStats.autostartEnabled ? 'ON' : 'OFF'}</p>
@@ -724,31 +867,25 @@ function App() {
       {/* CENTER: CONVERSATION & NEURAL COMMS */}
       <main className={`main-content ${mobileTab === 'chat' ? 'mobile-visible' : ''}`}>
         <div className="comms-header">
-          <span className="comms-tag blue">JARVIS // AI WORKER</span>
-          <span className="comms-tag red">RED // COMMANDER</span>
+          <span className="comms-tag blue">JARVIS // AI WORKER ({systemStats.connectionState})</span>
+          <span className="comms-tag red">MR. RED // COMMANDER</span>
         </div>
 
         <div className="chat-window full">
           {messages.map((msg) => (
             <div key={msg.id} className={`message ${msg.sender}`}>
               <div className="message-meta">
-                {msg.sender === 'jarvis' ? 'JARVIS CORE' : String(systemStats.owner).toUpperCase()}
+                {msg.sender === 'jarvis' ? 'JARVIS CORE' : 'MR. RED'}
                 {msg.intent ? ` • ${msg.intent}` : ''}
               </div>
               <div className="message-body">{msg.text}</div>
             </div>
           ))}
-          {isSending && (
-            <div className="message jarvis">
-              <div className="message-meta">JARVIS CORE</div>
-              Working on your request...
-            </div>
-          )}
           <div ref={chatEndRef} />
         </div>
       </main>
 
-      {/* RIGHT: JARVIS WORK PLACE */}
+      {/* RIGHT: JARVIS WORK PLACE (WORKING PANEL) */}
       <aside className={`sidebar-right ${mobileTab === 'work' ? 'mobile-visible' : ''}`}>
         <div className="panel work-place">
           <div className="panel-title-row">
@@ -760,33 +897,32 @@ function App() {
             <input
               type="text"
               className="work-input"
-              placeholder="Assign any work (e.g. Create script on Desktop)..."
+              placeholder="Assign Big Task (Word/PPT/Excel/Code/Research)..."
               value={workInput}
               onChange={(e) => setWorkInput(e.target.value)}
-              disabled={isSending}
             />
             <button
               type="submit"
               className="work-submit-btn"
-              disabled={isSending || !workInput.trim()}
+              disabled={!workInput.trim()}
             >
-              RUN WORK
+              RUN
             </button>
           </form>
 
           <div className="work-presets">
             {[
-              { label: 'System Info', cmd: 'system info', task: false },
-              { label: 'Battery', cmd: 'battery status', task: false },
-              { label: 'Organize Downloads', cmd: 'organize downloads', task: true },
-              { label: 'List Desktop', cmd: 'list files on desktop', task: false },
-              { label: 'Time & Date', cmd: 'what time is it and what is the date', task: false }
+              { label: 'Word Doc', cmd: 'Create a Word file about JARVIS architecture', task: true },
+              { label: 'PowerPoint', cmd: 'Create a PowerPoint presentation on AI automation', task: true },
+              { label: 'Excel Sheet', cmd: 'Create an Excel spreadsheet for project tracker', task: true },
+              { label: 'Write & Run Code', cmd: 'Write and run Python code to print squares of 1 to 5', task: true },
+              { label: 'Web Research', cmd: 'Web research on Python FastAPI and summarize', task: true },
+              { label: 'Organize Downloads', cmd: 'Organize files in Downloads', task: true }
             ].map((item) => (
               <button
                 key={item.label}
                 type="button"
                 className="preset-chip"
-                disabled={isSending}
                 onClick={() => sendMessageText(item.cmd, item.task)}
               >
                 {item.label}
@@ -796,7 +932,7 @@ function App() {
 
           <div className="task-feed">
             {tasks.length === 0 ? (
-              <div className="task-empty">No worker tasks yet. Assign a job above!</div>
+              <div className="task-empty">No worker tasks yet. Assign any Big Task above!</div>
             ) : (
               tasks.slice(0, 6).map((t) => (
                 <div key={t.id} className={`task-card ${t.status}`}>
@@ -804,7 +940,63 @@ function App() {
                     <span className="task-title">{t.title}</span>
                     <span className={`task-badge ${t.status}`}>{t.status.toUpperCase()}</span>
                   </div>
-                  <div className="task-result">{t.result}</div>
+
+                  {Array.isArray(t.plan) && t.plan.length > 0 && (
+                    <div className="plan-list">
+                      {t.plan.map((step) => (
+                        <div key={step.index} className={`plan-step ${step.status}`}>
+                          <span className="step-num">#{step.index}</span>
+                          <span className="step-desc">{step.description}</span>
+                          <span className="step-st">{step.verified ? '✓' : step.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {t.status === 'waiting_confirmation' && t.pending_confirmation && (
+                    <div className="confirm-bar">
+                      <div className="confirm-prompt">{t.pending_confirmation.prompt}</div>
+                      <div className="confirm-actions">
+                        <button
+                          type="button"
+                          className="preset-chip active"
+                          onClick={() => handleConfirmTask(t.id, true)}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          className="preset-chip"
+                          onClick={() => handleConfirmTask(t.id, false)}
+                        >
+                          Deny
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="task-actions-row">
+                    {['queued', 'running', 'waiting_confirmation', 'paused_offline'].includes(t.status) && (
+                      <button
+                        type="button"
+                        className="preset-chip stop-chip"
+                        onClick={() => handleCancelTask(t.id)}
+                      >
+                        Jarvis Stop
+                      </button>
+                    )}
+                    {t.undo_available && !t.undone && (
+                      <button
+                        type="button"
+                        className="preset-chip"
+                        onClick={() => handleUndoTask(t.id)}
+                      >
+                        Undo Move ({t.undo_count})
+                      </button>
+                    )}
+                  </div>
+
+                  {t.result && <div className="task-result">{t.result}</div>}
                 </div>
               ))
             )}
@@ -860,19 +1052,18 @@ function App() {
             type="text"
             placeholder={
               taskMode
-                ? 'ASSIGN WORKER TASK TO JARVIS...'
-                : 'COMMAND JARVIS OR SAY "HEY DUDE"...'
+                ? 'ASSIGN BIG TASK (Runs in background; keep chatting anytime)...'
+                : 'TALK TO JARVIS OR SAY "HEY DUDE" / "JARVIS STOP"...'
             }
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
-            disabled={isSending}
           />
         </form>
         <button
           type="button"
           className="send-btn"
           onClick={handleSend}
-          disabled={isSending || !inputText.trim()}
+          disabled={!inputText.trim()}
           title="Send command"
         >
           ➤
