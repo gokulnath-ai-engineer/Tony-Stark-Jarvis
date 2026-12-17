@@ -278,21 +278,20 @@ class JarvisService:
         except Exception:
             pass
 
+        offline_only = os.getenv("JARVIS_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}
+        groq_key = (os.getenv("GROQ_API_KEY") or GROQ_API_KEY or "").strip()
+        groq_configured = (not offline_only) and bool(groq_key) and not groq_key.startswith("your_")
+
         llm_backend = "offline"
         try:
-            if self.brain._ollama_available():
-                llm_backend = "ollama"
-            elif (os.getenv("GROQ_API_KEY") or GROQ_API_KEY or "").strip() and not (
-                (os.getenv("GROQ_API_KEY") or GROQ_API_KEY or "").startswith("your_")
-            ):
+            if groq_configured:
                 llm_backend = "groq"
+            elif self.brain._ollama_available():
+                llm_backend = "ollama"
         except Exception:
             pass
 
-        groq_key = (os.getenv("GROQ_API_KEY") or GROQ_API_KEY or "").strip()
-        stt_available = self.stt is not None or (
-            bool(groq_key) and not groq_key.startswith("your_")
-        )
+        stt_available = self.stt is not None or groq_configured
 
         return {
             "cpu_percent": cpu_percent,
@@ -303,6 +302,8 @@ class JarvisService:
             "battery_plugged": battery_plugged,
             "uptime_seconds": int(time.time() - self.started_at),
             "llm_backend": llm_backend,
+            "offline_mode": offline_only,
+            "owner": OWNER,
             "stt_available": stt_available,
             "stt_backends": self.stt.available_backends if self.stt else [],
             "personality_mode": self.personality.mode if self.personality else "companion",

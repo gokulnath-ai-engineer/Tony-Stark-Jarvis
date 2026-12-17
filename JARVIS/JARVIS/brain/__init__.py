@@ -21,6 +21,7 @@ Pipeline (unchanged externally):
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
@@ -175,25 +176,28 @@ class BrainOrchestrator:
 
     def _get_llm(self) -> Optional[Any]:
         if self._llm is None:
+            offline_only = os.getenv("JARVIS_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}
+            if not offline_only:
+                try:
+                    self._llm = GroqAgent()
+                    logger.info("[Brain] Groq LLM agent initialised as primary.")
+                    return self._llm
+                except GroqAgentError as e:
+                    if not self._llm_init_attempted:
+                        logger.warning("[Brain] Groq unavailable: %s", e)
+                except Exception as e:
+                    if not self._llm_init_attempted:
+                        logger.warning("[Brain] Groq init failed: %s", e)
+
             if self._ollama_available():
                 try:
                     self._llm = OllamaAgent()
-                    logger.info("[Brain] Ollama LLM agent initialised.")
+                    logger.info("[Brain] Ollama LLM agent initialised%s.", " (offline mode)" if offline_only else " as fallback")
                     return self._llm
                 except OllamaAgentError as e:
-                    logger.warning("[Brain] Ollama unavailable: %s", e)
+                    logger.warning("[Brain] Ollama fallback unavailable: %s", e)
                 except Exception as e:
-                    logger.warning("[Brain] Ollama init failed: %s", e)
-
-            try:
-                self._llm = GroqAgent()
-                logger.info("[Brain] Groq LLM agent initialised as fallback.")
-            except GroqAgentError as e:
-                if not self._llm_init_attempted:
-                    logger.warning("[Brain] Groq unavailable: %s", e)
-            except Exception as e:
-                if not self._llm_init_attempted:
-                    logger.warning("[Brain] Groq init failed: %s", e)
+                    logger.warning("[Brain] Ollama fallback init failed: %s", e)
             self._llm_init_attempted = True
         return self._llm
 
@@ -410,14 +414,14 @@ class BrainOrchestrator:
         self, user_text: str, memory: Optional["Memory"] = None
     ) -> str:
         """
-        Generate a conversational reply via local Ollama.
+        Generate a conversational reply via primary Groq, falling back to local Ollama.
         Uses Memory.conversation_context() as the unified history source.
         """
         llm = self._get_llm()
         if llm is None:
             return (
                 "I'm not connected to my neural core right now, Sir. "
-                "Please ensure Ollama is running locally."
+                "Please set GROQ_API_KEY or ensure Ollama is running locally."
             )
 
         # Build conversation history from Memory (the single source of truth)
@@ -439,32 +443,41 @@ class BrainOrchestrator:
                 messages=history,
                 system_prompt=_build_system_prompt(),
             )
-            if (
-                isinstance(llm, OllamaAgent)
-                and any(
-                    phrase in response.lower()
-                    for phrase in (
-                        "ollama is offline",
-                        "taking too long",
-                        "unexpected error",
-                    )
-                )
-            ):
+            if isinstance(llm, GroqAgent) and "hit its limit" in response.lower():
+                if self._ollama_available():
+                    try:
+                        logger.info("[Brain] Falling back to Ollama after Groq rate limit.")
+                        return OllamaAgent().complete(
+                            messages=history,
+                            system_prompt=_build_system_prompt(),
+                        )
+                    except (OllamaAgentError, Exception) as exc:
+                        logger.warning("[Brain] Ollama fallback after Groq rate limit failed: %s", exc)
+            return response
+        except GroqAgentError as e:
+            logger.warning("[Brain] Groq failed (%s) — trying Ollama fallback.", e)
+            if self._ollama_available():
                 try:
-                    groq = GroqAgent()
-                    logger.info("[Brain] Falling back to Groq after slow/unavailable Ollama response.")
-                    return groq.complete(
+                    return OllamaAgent().complete(
                         messages=history,
                         system_prompt=_build_system_prompt(),
                     )
-                except (GroqAgentError, Exception) as exc:
-                    logger.warning("[Brain] Groq fallback after Ollama failure also failed: %s", exc)
-            return response
-        except (OllamaAgentError, GroqAgentError) as e:
+                except (OllamaAgentError, Exception) as exc:
+                    logger.error("[Brain] Ollama fallback failed: %s", exc)
+            return "My language module hit a snag, Sir. Give me a moment."
+        except OllamaAgentError as e:
             logger.error("[Brain] LLM response failed: %s", e)
             return "My language module hit a snag, Sir. Give me a moment."
         except Exception as e:
             logger.error("[Brain] Unexpected LLM error: %s", e)
+            if isinstance(llm, GroqAgent) and self._ollama_available():
+                try:
+                    return OllamaAgent().complete(
+                        messages=history,
+                        system_prompt=_build_system_prompt(),
+                    )
+                except Exception:
+                    pass
             return "Something went sideways on my end, Sir. Let me regroup."
 
     def _post_assistant(self, text: str) -> None:

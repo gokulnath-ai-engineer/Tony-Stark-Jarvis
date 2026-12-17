@@ -149,7 +149,7 @@ print("\n[GROUP 5] Personality & Mood")
 
 def _t_personality():
     from personality import PersonalityEngine, detect_mood
-    pe = PersonalityEngine(mode="professional", owner="Dhayalan")
+    pe = PersonalityEngine(mode="professional", owner="Red")
     greeting = pe.greet(datetime.datetime.now().hour)
     assert len(greeting) > 5
 

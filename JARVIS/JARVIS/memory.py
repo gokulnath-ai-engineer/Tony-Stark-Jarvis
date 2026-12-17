@@ -360,7 +360,7 @@ class Memory:
 
         # Seed default preferences if DB is fresh
         if not self.long.get("preference", "owner"):
-            self.long.set("preference", "owner", "Dhayalan")
+            self.long.set("preference", "owner", "Red")
             self.long.set("preference", "wake_time", "04:00")
             self.long.set("preference", "language", "en")
             self.long.set("preference", "personality_mode", "companion")

@@ -27,8 +27,8 @@ if exist "%BACKEND_DIR%\.env" (
     echo [INFO] No .env found - using SQLite + local Ollama defaults.
 )
 
-echo [1/3] Starting JARVIS Backend & Mobile PWA on http://0.0.0.0:8000 ...
-start "JARVIS Backend (8000)" cmd /k "cd /d ""%BACKEND_DIR%"" && .venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000"
+echo [1/3] Starting JARVIS Backend & Mobile PWA on http://127.0.0.1:8000 ...
+start "JARVIS Backend (8000)" cmd /k "cd /d ""%BACKEND_DIR%"" && .venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000"
 
 if exist "%FRONTEND_DIR%\package.json" (
     if not exist "%FRONTEND_DIR%\node_modules" (

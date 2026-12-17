@@ -44,7 +44,7 @@ def _load_env() -> None:
 _load_env()
 
 
-OWNER: str = os.getenv("JARVIS_OWNER", "Sir").strip() or "Sir"
+OWNER: str = os.getenv("JARVIS_OWNER", "Red").strip() or "Red"
 
 
 def env_str(key: str, default: Optional[str] = None) -> Optional[str]:

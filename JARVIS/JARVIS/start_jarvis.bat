@@ -5,7 +5,7 @@ color 0A
 echo.
 echo  ============================================================
 echo     JARVIS v8.0 ^| Full OS Control AI Assistant
-echo     Owner: Dhayalan
+echo     Owner: Red
 echo  ============================================================
 echo.
 

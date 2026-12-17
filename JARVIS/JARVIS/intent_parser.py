@@ -420,27 +420,41 @@ Rules:
 
 
 def _llm_parse(text: str) -> IntentResult:
-    """Use local Ollama to parse ambiguous commands into a structured intent."""
+    """Use Groq (primary) or local Ollama (fallback) to parse ambiguous commands."""
     import json as _json
     import requests
-    try:
-        # Auto-detect installed model
-        from brain.ollama_agent import _get_best_model
-        model = _get_best_model()
 
-        payload = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": _LLM_SYSTEM},
-                {"role": "user",   "content": text},
-            ],
-            "stream": False,
-            "options": {"temperature": 0.1, "num_predict": 150}
-        }
-        resp = requests.post("http://localhost:11434/api/chat", json=payload, timeout=8)
-        resp.raise_for_status()
-        raw_json = resp.json().get("message", {}).get("content", "").strip()
-        # Strip any markdown code fences
+    raw_json = ""
+    try:
+        from brain.groq_agent import GroqAgent
+
+        raw_json = GroqAgent().complete(
+            messages=[{"role": "user", "content": text}],
+            system_prompt=_LLM_SYSTEM,
+        ).strip()
+    except Exception as groq_exc:
+        logger.debug("[Intent/LLM] Groq parse unavailable (%s); falling back to Ollama.", groq_exc)
+        try:
+            from brain.ollama_agent import _get_best_model
+
+            model = _get_best_model()
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": _LLM_SYSTEM},
+                    {"role": "user", "content": text},
+                ],
+                "stream": False,
+                "options": {"temperature": 0.1, "num_predict": 150},
+            }
+            resp = requests.post("http://localhost:11434/api/chat", json=payload, timeout=8)
+            resp.raise_for_status()
+            raw_json = resp.json().get("message", {}).get("content", "").strip()
+        except Exception as e:
+            logger.warning("[Intent/LLM] Groq and Ollama parse failed: %s", e)
+            return IntentResult(intent="llm_chat", raw=text, confidence=0.6)
+
+    try:
         raw_json = re.sub(r"^```[a-z]*\n?", "", raw_json)
         raw_json = re.sub(r"\n?```$", "", raw_json)
         data = _json.loads(raw_json)
@@ -455,8 +469,7 @@ def _llm_parse(text: str) -> IntentResult:
         print(f"  [LLM INTENT] → {result}", flush=True)
         return result
     except Exception as e:
-        logger.warning("[Intent/LLM] Ollama parse failed: %s", e)
-        # Fallback: treat it as a conversation
+        logger.warning("[Intent/LLM] Parse JSON failed: %s", e)
         return IntentResult(intent="llm_chat", raw=text, confidence=0.6)
 
 

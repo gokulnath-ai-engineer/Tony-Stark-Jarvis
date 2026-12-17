@@ -143,7 +143,7 @@ class PersonalityEngine:
 
     MODES = {"professional", "companion", "strict", "motivational"}
 
-    def __init__(self, mode: str = "professional", owner: str = "Dhayalan") -> None:
+    def __init__(self, mode: str = "professional", owner: str = "Red") -> None:
         self._mode  = mode if mode in self.MODES else "professional"
         self._owner = owner
         self._last_mood = MoodResult("neutral", 0.0, [])

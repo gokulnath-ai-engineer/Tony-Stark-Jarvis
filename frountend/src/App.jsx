@@ -13,7 +13,7 @@ function resolveApiBaseUrl() {
     }
     return `${protocol}//${hostname}:8000`
   }
-  return 'http://localhost:8000'
+  return 'http://127.0.0.1:8000'
 }
 
 const API_BASE_URL = resolveApiBaseUrl()
@@ -39,7 +39,7 @@ function playWakeChime() {
     const gain = ctx.createGain()
     osc.type = 'sine'
     osc.frequency.setValueAtTime(660, ctx.currentTime)
-    osc.frequency.exponentialRampToValueAtTime(1120, ctx.currentTime + 0.14)
+    osc.frequency.exponentialRampToValueAtTime(1140, ctx.currentTime + 0.14)
     gain.gain.setValueAtTime(0.08, ctx.currentTime)
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22)
     osc.connect(gain)
@@ -53,21 +53,28 @@ function playWakeChime() {
 
 function App() {
   const [messages, setMessages] = useState([
-    { id: 'init', sender: 'jarvis', text: 'Online and ready. Say "Hey Dude" or enter a command below.' }
+    {
+      id: 'init',
+      sender: 'jarvis',
+      text: 'JARVIS Red-Blue Core online. Use the Listening Place on the left or assign work in the Work Place on the right.'
+    }
   ])
   const [inputText, setInputText] = useState('')
+  const [workInput, setWorkInput] = useState('')
   const [isRecording, setIsRecording] = useState(false)
   const [wakeWordActive, setWakeWordActive] = useState(false)
   const [isSending, setIsSending] = useState(false)
   const [voiceOutput, setVoiceOutput] = useState(true)
   const [taskMode, setTaskMode] = useState(false)
-  const [mobileTab, setMobileTab] = useState('chat') // chat | sys | logs
+  const [mobileTab, setMobileTab] = useState('chat') // chat | listen | work
+  const [listenState, setListenState] = useState('STANDBY')
+  const [lastHeard, setLastHeard] = useState('Say "Hey Dude" or tap Mic to speak...')
   const [tasks, setTasks] = useState([])
   const [mobileInfo, setMobileInfo] = useState(null)
   const [showMobileModal, setShowMobileModal] = useState(false)
   const [logs, setLogs] = useState([
-    '[SYS] Initializing JARVIS Neural HUD...',
-    `[SYS] Connected endpoint: ${API_BASE_URL}`
+    '[SYS] Red-Blue Stark HUD initialized.',
+    `[SYS] Neural endpoint: ${API_BASE_URL}`
   ])
   const [systemStats, setSystemStats] = useState({
     backendOnline: false,
@@ -77,6 +84,8 @@ function App() {
     network: '--',
     dbStatus: 'pending',
     llmBackend: 'checking',
+    offlineMode: false,
+    owner: 'Red',
     sttAvailable: false,
     autostartEnabled: false,
     uptime: '--:--:--'
@@ -100,7 +109,7 @@ function App() {
 
   const appendLog = useCallback((entry) => {
     const stamp = new Date().toLocaleTimeString([], { hour12: false })
-    setLogs(prev => [...prev.slice(-14), `[${stamp}] ${entry}`])
+    setLogs(prev => [...prev.slice(-11), `[${stamp}] ${entry}`])
   }, [])
 
   const speakText = useCallback((text) => {
@@ -111,6 +120,8 @@ function App() {
       window.speechSynthesis.cancel()
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.rate = 1.04
+      utterance.onstart = () => setListenState('SPEAKING')
+      utterance.onend = () => setListenState(wakeActiveRef.current ? 'WAKE ACTIVE' : 'STANDBY')
       window.speechSynthesis.speak(utterance)
     } catch {
       // Ignore browser TTS restriction errors
@@ -193,6 +204,8 @@ function App() {
           network: `${latencyMs}ms`,
           dbStatus: data.database || 'offline',
           llmBackend: data.llm_backend || 'offline',
+          offlineMode: Boolean(data.offline_mode),
+          owner: data.owner || 'Red',
           sttAvailable: Boolean(data.stt_available),
           autostartEnabled: Boolean(data.autostart_enabled),
           uptime: formatUptime(data.uptime_seconds)
@@ -221,12 +234,13 @@ function App() {
     const userMsg = {
       id: Date.now(),
       sender: 'user',
-      text: useTaskRunner ? `[TASK] ${trimmed}` : trimmed
+      text: useTaskRunner ? `[WORK] ${trimmed}` : trimmed
     }
     setMessages(prev => [...prev, userMsg])
-    setInputText('')
+    if (!forceTask) setInputText('')
     setIsSending(true)
-    appendLog(`${useTaskRunner ? 'TASK' : 'CMD'} -> "${trimmed}"`)
+    setListenState('WORKING')
+    appendLog(`${useTaskRunner ? 'WORK' : 'CMD'} -> "${trimmed}"`)
 
     try {
       const endpoint = useTaskRunner ? '/api/v1/tasks' : '/api/v1/chat'
@@ -257,10 +271,10 @@ function App() {
         const fullReply = stepsText
           ? `${taskRec.result}\n\nSteps:\n${stepsText}`
           : taskRec.result
-        appendLog(`TASK [${taskRec.status.toUpperCase()}] -> ${taskRec.title}`)
+        appendLog(`WORK [${taskRec.status.toUpperCase()}] -> ${taskRec.title}`)
         setMessages(prev => [
           ...prev,
-          { id: Date.now() + 1, sender: 'jarvis', text: fullReply, intent: 'autonomous_task' }
+          { id: Date.now() + 1, sender: 'jarvis', text: fullReply, intent: 'worker_task' }
         ])
         speakText(taskRec.result)
         fetchTasks()
@@ -292,10 +306,11 @@ function App() {
       ])
     } finally {
       setIsSending(false)
+      setListenState(wakeActiveRef.current ? 'WAKE ACTIVE' : 'STANDBY')
     }
   }, [appendLog, fetchTasks, isSending, speakText, taskMode])
 
-  // Continuous "Hey Dude" wake-word listener in browser/mobile
+  // Continuous "Hey Dude" wake-word listener in Listening Place
   useEffect(() => {
     const SpeechRecognition =
       typeof window !== 'undefined' &&
@@ -310,6 +325,7 @@ function App() {
         }
         wakeRecognitionRef.current = null
       }
+      setListenState(isRecording ? 'LISTENING' : 'STANDBY')
       return
     }
 
@@ -326,6 +342,7 @@ function App() {
       const spoken = last[0]?.transcript?.trim() || ''
       if (!spoken) return
 
+      setLastHeard(spoken)
       const match = spoken.match(WAKE_REGEX)
       if (match) {
         playWakeChime()
@@ -336,8 +353,9 @@ function App() {
           sendMessageText(inlineCmd)
         } else {
           awaitingCommand = true
+          setListenState('LISTENING')
           appendLog('WAKE("Hey Dude") -> Listening for command...')
-          speakText('Yes Boss, listening.')
+          speakText('Yes Red, listening.')
         }
       } else if (awaitingCommand) {
         awaitingCommand = false
@@ -370,6 +388,7 @@ function App() {
     wakeRecognitionRef.current = recognition
     try {
       recognition.start()
+      setListenState('WAKE ACTIVE')
       appendLog('WAKE -> Always-on "Hey Dude" listener ACTIVE.')
     } catch {
       appendLog('WAKE ERR <- Could not start continuous listener.')
@@ -384,11 +403,19 @@ function App() {
       }
       wakeRecognitionRef.current = null
     }
-  }, [appendLog, sendMessageText, speakText, wakeWordActive])
+  }, [appendLog, isRecording, sendMessageText, speakText, wakeWordActive])
 
   const handleSend = (e) => {
     if (e && e.preventDefault) e.preventDefault()
     sendMessageText(inputText)
+  }
+
+  const handleAssignWork = (e) => {
+    if (e && e.preventDefault) e.preventDefault()
+    if (!workInput.trim() || isSending) return
+    const workText = workInput
+    setWorkInput('')
+    sendMessageText(workText, true)
   }
 
   const handleClearHistory = async () => {
@@ -398,7 +425,7 @@ function App() {
       })
       if (res.ok) {
         setMessages([
-          { id: 'init', sender: 'jarvis', text: 'History cleared. Ready for new commands.' }
+          { id: 'init', sender: 'jarvis', text: 'History cleared. Ready for new work, Red.' }
         ])
         appendLog('Conversation history cleared.')
       }
@@ -444,7 +471,8 @@ function App() {
     formData.append('user_id', USER_ID)
 
     setIsSending(true)
-    appendLog('VOX -> Uploading audio to backend STT...')
+    setListenState('WORKING')
+    appendLog('VOX -> Uploading audio to offline/local STT...')
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/voice`, {
         method: 'POST',
@@ -458,6 +486,7 @@ function App() {
         return
       }
       if (data.text_transcribed) {
+        setLastHeard(data.text_transcribed)
         setMessages(prev => [...prev, { id: Date.now(), sender: 'user', text: data.text_transcribed }])
       }
       if (data.response) {
@@ -471,6 +500,7 @@ function App() {
       appendLog('VOX ERR <- Voice endpoint unreachable.')
     } finally {
       setIsSending(false)
+      setListenState(wakeActiveRef.current ? 'WAKE ACTIVE' : 'STANDBY')
     }
   }
 
@@ -484,6 +514,7 @@ function App() {
         mediaRecorderRef.current.stop()
       }
       setIsRecording(false)
+      setListenState(wakeActiveRef.current ? 'WAKE ACTIVE' : 'STANDBY')
       return
     }
 
@@ -491,7 +522,7 @@ function App() {
       typeof window !== 'undefined' &&
       (window.SpeechRecognition || window.webkitSpeechRecognition)
 
-    if (SpeechRecognition) {
+    if (SpeechRecognition && !systemStats.offlineMode) {
       try {
         const recognition = new SpeechRecognition()
         recognition.lang = 'en-US'
@@ -501,6 +532,7 @@ function App() {
         recognition.onresult = (event) => {
           const transcript = event.results?.[0]?.[0]?.transcript?.trim()
           if (transcript) {
+            setLastHeard(transcript)
             appendLog(`VOX -> "${transcript}"`)
             sendMessageText(transcript)
           }
@@ -508,15 +540,18 @@ function App() {
         recognition.onerror = (event) => {
           appendLog(`VOX ERR <- ${event.error || 'speech recognition error'}`)
           setIsRecording(false)
+          setListenState('STANDBY')
         }
         recognition.onend = () => {
           setIsRecording(false)
+          setListenState(wakeActiveRef.current ? 'WAKE ACTIVE' : 'STANDBY')
           recognitionRef.current = null
         }
 
         recognitionRef.current = recognition
         setIsRecording(true)
-        appendLog('VOX -> Listening for single command...')
+        setListenState('LISTENING')
+        appendLog('VOX -> Listening in Listening Place...')
         recognition.start()
         return
       } catch {
@@ -551,7 +586,8 @@ function App() {
         mediaRecorderRef.current = recorder
         recorder.start()
         setIsRecording(true)
-        appendLog('VOX -> Recording microphone audio...')
+        setListenState('LISTENING')
+        appendLog('VOX -> Recording offline audio...')
         return
       } catch {
         appendLog('VOX ERR <- Microphone access denied.')
@@ -559,115 +595,144 @@ function App() {
       }
     }
 
-    appendLog('VOX <- Browser speech recognition unavailable. Type your command below.')
+    appendLog('VOX <- Speech input unavailable here. Use text input or desktop voice daemon.')
   }
 
   return (
     <div className="jarvis-container">
       <header>
         <div className="logo-section">
-          <h1>JARVIS MK-II</h1>
+          <div className="brand-badge">
+            <span className="core-dot red"></span>
+            <span className="core-dot blue"></span>
+          </div>
+          <div>
+            <h1>JARVIS MK-II</h1>
+            <span className="brand-sub">
+              OWNER: {String(systemStats.owner).toUpperCase()} • {systemStats.offlineMode ? 'OFFLINE CORE' : systemStats.llmBackend.toUpperCase()}
+            </span>
+          </div>
         </div>
+
         <div className="mobile-tabs">
+          <button
+            type="button"
+            className={`tab-btn ${mobileTab === 'listen' ? 'active' : ''}`}
+            onClick={() => setMobileTab('listen')}
+          >
+            LISTEN
+          </button>
           <button
             type="button"
             className={`tab-btn ${mobileTab === 'chat' ? 'active' : ''}`}
             onClick={() => setMobileTab('chat')}
           >
-            HUD
+            COMMS
           </button>
           <button
             type="button"
-            className={`tab-btn ${mobileTab === 'sys' ? 'active' : ''}`}
-            onClick={() => setMobileTab('sys')}
+            className={`tab-btn ${mobileTab === 'work' ? 'active' : ''}`}
+            onClick={() => setMobileTab('work')}
           >
-            SYSTEM
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${mobileTab === 'logs' ? 'active' : ''}`}
-            onClick={() => setMobileTab('logs')}
-          >
-            TASKS
+            WORK
           </button>
         </div>
+
         <div className="system-status">
           <div className="status-item">
-            <div className={`status-dot ${systemStats.backendOnline ? '' : 'offline'}`}></div>
+            <div className={`status-dot blue ${systemStats.backendOnline ? '' : 'offline'}`}></div>
             <span>API: {systemStats.backendOnline ? systemStats.network : 'OFFLINE'}</span>
           </div>
           <div className="status-item">
-            <div className="status-dot"></div>
+            <div className="status-dot red"></div>
             <span>CPU: {systemStats.cpu}</span>
           </div>
           <div className="status-item">
-            <div className="status-dot"></div>
-            <span>MEM: {systemStats.memory}</span>
+            <div className="status-dot blue"></div>
+            <span>RAM: {systemStats.memory}</span>
           </div>
           <div className="status-item">
-            <div className="status-dot"></div>
+            <div className="status-dot red"></div>
             <span>BAT: {systemStats.battery}</span>
           </div>
           <div className="status-item">
-            <div className={`status-dot ${systemStats.dbStatus === 'online' ? '' : 'offline'}`}></div>
+            <div className={`status-dot blue ${systemStats.dbStatus === 'online' ? '' : 'offline'}`}></div>
             <span>DB: {String(systemStats.dbStatus).toUpperCase()}</span>
           </div>
         </div>
       </header>
 
-      <aside className={`sidebar-left ${mobileTab === 'sys' ? 'mobile-visible' : ''}`}>
-        <div className="panel">
-          <h3>Neural Processors</h3>
-          <p className="mono-sub">
-            LLM: {systemStats.llmBackend.toUpperCase()} // {systemStats.backendOnline ? 'ONLINE' : 'STANDBY'}
-          </p>
-          <div className="scanner-bar">
-            <div className="scanner-beam"></div>
+      {/* LEFT: JARVIS LISTENING PLACE */}
+      <aside className={`sidebar-left ${mobileTab === 'listen' ? 'mobile-visible' : ''}`}>
+        <div className="panel listening-place">
+          <div className="panel-title-row">
+            <h3>JARVIS Listening Place</h3>
+            <span className={`state-pill ${listenState.toLowerCase().replace(/\s+/g, '-')}`}>
+              {listenState}
+            </span>
+          </div>
+
+          <div className={`orb-container compact ${isRecording || wakeWordActive ? 'listening' : ''} ${isSending ? 'working' : ''}`}>
+            <div className="orb-ring ring-red"></div>
+            <div className="orb-ring ring-blue"></div>
+            <img src={orbImg} alt="JARVIS Listening Core" className="orb-image" />
+          </div>
+
+          <div className={`eq-bars ${isRecording || wakeWordActive || isSending ? 'active' : ''}`}>
+            <span /><span /><span /><span /><span /><span /><span /><span />
+          </div>
+
+          <div className="heard-box">
+            <div className="heard-label">LAST CAPTURED VOICE</div>
+            <div className="heard-text">{lastHeard}</div>
+          </div>
+
+          <div className="quick-actions" style={{ marginTop: '0.65rem' }}>
+            <button
+              type="button"
+              className={`quick-btn blue-btn ${isRecording ? 'active' : ''}`}
+              onClick={toggleRecording}
+            >
+              {isRecording ? '⏹ Stop Listening' : '🎤 Tap & Speak Command'}
+            </button>
+            <button
+              type="button"
+              className={`quick-btn red-btn ${wakeWordActive ? 'active' : ''}`}
+              onClick={() => setWakeWordActive(w => !w)}
+            >
+              Hey Dude Wake: {wakeWordActive ? 'ACTIVE' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              className={`quick-btn blue-btn ${voiceOutput ? 'active' : ''}`}
+              onClick={() => setVoiceOutput(v => !v)}
+            >
+              Voice Reply (TTS): {voiceOutput ? 'ON' : 'OFF'}
+            </button>
           </div>
         </div>
+
         <div className="panel">
-          <h3>System Core</h3>
-          <p className="panel-line">STATUS: {systemStats.backendOnline ? 'CONNECTED' : 'DISCONNECTED'}</p>
+          <h3>Neural Core Status</h3>
+          <p className="panel-line">ENGINE: {systemStats.llmBackend.toUpperCase()} {systemStats.offlineMode ? '(LOCAL)' : ''}</p>
+          <p className="panel-line">STT: {systemStats.sttAvailable ? 'READY' : 'BROWSER/CLI'}</p>
           <p className="panel-line">UPTIME: {systemStats.uptime}</p>
-          <p className="panel-line">VOICE STT: {systemStats.sttAvailable ? 'READY' : 'BROWSER/TEXT'}</p>
           <p className="panel-line">AUTO-BOOT: {systemStats.autostartEnabled ? 'ON' : 'OFF'}</p>
-        </div>
-        <div className="panel">
-          <h3>Quick Protocols</h3>
-          <div className="quick-actions">
-            {[
-              { label: 'What time is it?', task: false },
-              { label: 'Battery status', task: false },
-              { label: 'Organize Downloads', task: true },
-              { label: 'System info', task: false },
-              { label: 'Show my notes', task: false }
-            ].map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                className="quick-btn"
-                disabled={isSending}
-                onClick={() => sendMessageText(item.label, item.task)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
         </div>
       </aside>
 
+      {/* CENTER: CONVERSATION & NEURAL COMMS */}
       <main className={`main-content ${mobileTab === 'chat' ? 'mobile-visible' : ''}`}>
-        <div className={`orb-container ${wakeWordActive || isRecording ? 'listening' : ''}`}>
-          <div className="orb-ring ring-1"></div>
-          <div className="orb-ring ring-2"></div>
-          <img src={orbImg} alt="JARVIS core" className="orb-image" />
+        <div className="comms-header">
+          <span className="comms-tag blue">JARVIS // AI WORKER</span>
+          <span className="comms-tag red">RED // COMMANDER</span>
         </div>
 
-        <div className="chat-window">
+        <div className="chat-window full">
           {messages.map((msg) => (
             <div key={msg.id} className={`message ${msg.sender}`}>
               <div className="message-meta">
-                {msg.sender === 'jarvis' ? 'A.I. Transmission' : 'User Auth'}
+                {msg.sender === 'jarvis' ? 'JARVIS CORE' : String(systemStats.owner).toUpperCase()}
                 {msg.intent ? ` • ${msg.intent}` : ''}
               </div>
               <div className="message-body">{msg.text}</div>
@@ -675,62 +740,95 @@ function App() {
           ))}
           {isSending && (
             <div className="message jarvis">
-              <div className="message-meta">A.I. Transmission</div>
-              Executing neural protocol...
+              <div className="message-meta">JARVIS CORE</div>
+              Working on your request...
             </div>
           )}
           <div ref={chatEndRef} />
         </div>
       </main>
 
-      <aside className={`sidebar-right ${mobileTab === 'logs' ? 'mobile-visible' : ''}`}>
-        <div className="panel">
-          <h3>Control Deck</h3>
-          <div className="quick-actions">
+      {/* RIGHT: JARVIS WORK PLACE */}
+      <aside className={`sidebar-right ${mobileTab === 'work' ? 'mobile-visible' : ''}`}>
+        <div className="panel work-place">
+          <div className="panel-title-row">
+            <h3>JARVIS Work Place</h3>
+            <span className="state-pill work-count">{tasks.length} JOBS</span>
+          </div>
+
+          <form className="work-form" onSubmit={handleAssignWork}>
+            <input
+              type="text"
+              className="work-input"
+              placeholder="Assign any work (e.g. Create script on Desktop)..."
+              value={workInput}
+              onChange={(e) => setWorkInput(e.target.value)}
+              disabled={isSending}
+            />
             <button
-              type="button"
-              className={`quick-btn ${wakeWordActive ? 'active' : ''}`}
-              onClick={() => setWakeWordActive(w => !w)}
+              type="submit"
+              className="work-submit-btn"
+              disabled={isSending || !workInput.trim()}
             >
-              Hey Dude Wake: {wakeWordActive ? 'LISTENING' : 'OFF'}
+              RUN WORK
             </button>
-            <button
-              type="button"
-              className={`quick-btn ${taskMode ? 'active' : ''}`}
-              onClick={() => setTaskMode(t => !t)}
-            >
-              Work / Task Mode: {taskMode ? 'ON' : 'OFF'}
-            </button>
-            <button
-              type="button"
-              className={`quick-btn ${voiceOutput ? 'active' : ''}`}
-              onClick={() => setVoiceOutput(v => !v)}
-            >
-              Voice Output: {voiceOutput ? 'ON' : 'OFF'}
-            </button>
-            <button
-              type="button"
-              className={`quick-btn ${systemStats.autostartEnabled ? 'active' : ''}`}
-              onClick={handleToggleAutostart}
-            >
-              Boot Auto-Start: {systemStats.autostartEnabled ? 'ENABLED' : 'OFF'}
-            </button>
-            <button type="button" className="quick-btn" onClick={openMobileConnect}>
-              Mobile Connect (QR)
-            </button>
-            <button type="button" className="quick-btn" onClick={handleClearHistory}>
-              Clear Chat History
-            </button>
+          </form>
+
+          <div className="work-presets">
+            {[
+              { label: 'System Info', cmd: 'system info', task: false },
+              { label: 'Battery', cmd: 'battery status', task: false },
+              { label: 'Organize Downloads', cmd: 'organize downloads', task: true },
+              { label: 'List Desktop', cmd: 'list files on desktop', task: false },
+              { label: 'Time & Date', cmd: 'what time is it and what is the date', task: false }
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className="preset-chip"
+                disabled={isSending}
+                onClick={() => sendMessageText(item.cmd, item.task)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="task-feed">
+            {tasks.length === 0 ? (
+              <div className="task-empty">No worker tasks yet. Assign a job above!</div>
+            ) : (
+              tasks.slice(0, 6).map((t) => (
+                <div key={t.id} className={`task-card ${t.status}`}>
+                  <div className="task-card-top">
+                    <span className="task-title">{t.title}</span>
+                    <span className={`task-badge ${t.status}`}>{t.status.toUpperCase()}</span>
+                  </div>
+                  <div className="task-result">{t.result}</div>
+                </div>
+              ))
+            )}
           </div>
         </div>
+
         <div className="panel logs-panel">
-          <h3>Tasks & Telemetry ({tasks.length})</h3>
+          <h3>System Deck & Logs</h3>
+          <div className="deck-actions">
+            <button
+              type="button"
+              className={`preset-chip ${systemStats.autostartEnabled ? 'active' : ''}`}
+              onClick={handleToggleAutostart}
+            >
+              Boot: {systemStats.autostartEnabled ? 'ON' : 'OFF'}
+            </button>
+            <button type="button" className="preset-chip" onClick={openMobileConnect}>
+              Mobile QR
+            </button>
+            <button type="button" className="preset-chip" onClick={handleClearHistory}>
+              Clear Chat
+            </button>
+          </div>
           <div className="logs-body">
-            {tasks.slice(0, 3).map((t) => (
-              <div key={t.id} className="log-line task-line">
-                [{t.status.toUpperCase()}] {t.title}
-              </div>
-            ))}
             {logs.map((line, idx) => (
               <div key={`${idx}-${line}`} className="log-line">
                 {line}
@@ -747,15 +845,23 @@ function App() {
           onClick={toggleRecording}
           title={isRecording ? 'Stop listening' : 'Speak command'}
         >
-          <span style={{ color: '#030a16', fontWeight: 'bold' }}>🎤</span>
+          <span>🎤</span>
+        </button>
+        <button
+          type="button"
+          className={`mode-toggle ${taskMode ? 'work' : 'chat'}`}
+          onClick={() => setTaskMode(t => !t)}
+          title="Switch between Chat and Worker Task Mode"
+        >
+          {taskMode ? 'WORK' : 'CHAT'}
         </button>
         <form className="input-wrapper" onSubmit={handleSend}>
           <input
             type="text"
             placeholder={
               taskMode
-                ? 'ASSIGN WORK (e.g. Create Python script on Desktop, Organize Downloads)...'
-                : 'ACCESS PROTOCOL / SAY "HEY DUDE" OR ENTER COMMAND...'
+                ? 'ASSIGN WORKER TASK TO JARVIS...'
+                : 'COMMAND JARVIS OR SAY "HEY DUDE"...'
             }
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
@@ -778,7 +884,7 @@ function App() {
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h3>Mobile Control Link</h3>
             <p className="panel-line">
-              Connect your phone to the same Wi-Fi and scan or open this URL:
+              Connect your phone to the same Wi-Fi and open:
             </p>
             <code className="mobile-url-box">
               {mobileInfo?.mobile_url || API_BASE_URL}
@@ -790,12 +896,9 @@ function App() {
                 className="qr-preview"
               />
             )}
-            <p className="panel-line" style={{ opacity: 0.75 }}>
-              Add to Home Screen in Chrome/Safari to install JARVIS Mobile PWA.
-            </p>
             <button
               type="button"
-              className="quick-btn active"
+              className="quick-btn red-btn active"
               style={{ textAlign: 'center', marginTop: '0.5rem' }}
               onClick={() => setShowMobileModal(false)}
             >

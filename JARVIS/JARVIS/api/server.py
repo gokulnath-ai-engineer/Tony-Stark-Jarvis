@@ -227,7 +227,7 @@ def run_dev_server(host: str = "127.0.0.1", port: int = 8000, reload: bool = Tru
 
 
 # Production server
-def run_prod_server(host: str = "0.0.0.0", port: int = 8000):
+def run_prod_server(host: str = "127.0.0.1", port: int = 8000):
     """Run production server."""
     uvicorn.run(
         app,
