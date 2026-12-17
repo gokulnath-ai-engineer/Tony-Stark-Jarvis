@@ -118,8 +118,14 @@ def health_endpoint():
 
 
 @router.get("/tasks")
-def list_tasks_endpoint():
-    return {"status": "success", "tasks": jarvis_core.list_tasks()}
+def list_tasks_endpoint(limit: int = 50):
+    return {"status": "success", "tasks": jarvis_core.task_runner.list_tasks(limit=limit)}
+
+
+@router.delete("/tasks")
+def clear_tasks_endpoint():
+    deleted = jarvis_core.task_runner.clear_tasks()
+    return {"status": "success", "deleted": deleted}
 
 
 @router.post("/tasks")

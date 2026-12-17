@@ -237,9 +237,25 @@ class JarvisService:
                     response = result if result != "__STOP__" else "Stopping execution."
                     if result == "__STOP__":
                         should_stop = True
+                    elif intent.intent != "autonomous_task":
+                        src = "mobile" if "android" in user_id.lower() or "mobile" in user_id.lower() else "hud"
+                        self.task_runner.log_action(
+                            title=text,
+                            result=response,
+                            source=src,
+                            intent_name=intent.intent,
+                            status="completed",
+                        )
                 except Exception as exc:
                     logger.error("[Backend] Executor failed: %s", exc)
                     response = f"Error executing {intent.intent}: {exc}"
+                    self.task_runner.log_action(
+                        title=text,
+                        result=response,
+                        source="hud",
+                        intent_name=intent.intent,
+                        status="failed",
+                    )
             elif decision.type == "clarification":
                 response = decision.response or "Could you be more specific?"
 
@@ -303,11 +319,13 @@ class JarvisService:
         if background:
             # Fast heuristic plan first so response returns well under 2 seconds
             plan = self.task_runner.build_plan(task_text, llm_fn=None)
+            src = "mobile" if "android" in user_id.lower() or "mobile" in user_id.lower() else "hud"
             record = self.task_runner.start_background_task(
                 task_text,
                 llm_fn=llm_fn,
                 initial_plan=plan,
                 auto_confirm=auto_confirm,
+                source=src,
             )
             reply = record.result if record.status == "failed" else "On it, Mr. Red"
             self._log_conversation(db, user_id, f"[TASK] {task_text}", reply, "autonomous_task", 1.0)

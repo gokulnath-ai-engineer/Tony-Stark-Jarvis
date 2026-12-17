@@ -470,6 +470,7 @@ def main(argv=None) -> None:
                     user_text,
                     llm_fn=executor._llm,
                     auto_confirm=False,
+                    source="voice" if voice_mode else "cli",
                 )
                 continue
 
@@ -524,6 +525,14 @@ def main(argv=None) -> None:
                     if executor:
                         result = executor.execute(decision.intent)
                         print(f"  [DEBUG] Action Executed -> {result}", flush=True)
+                        if hasattr(executor, "task_runner") and result != "__STOP__":
+                            executor.task_runner.log_action(
+                                title=user_text,
+                                result=result or "",
+                                source="voice" if voice_mode else "cli",
+                                intent_name=intent.intent,
+                                status="completed",
+                            )
                     else:
                         result = f"Action executor offline. Wanted: {intent.intent}"
 

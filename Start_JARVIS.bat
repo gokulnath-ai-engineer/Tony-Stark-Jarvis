@@ -46,6 +46,9 @@ if exist "%FRONTEND_DIR%\package.json" (
 echo [3/3] Starting Always-On "Hey Dude" Voice Wake Daemon...
 start "JARVIS Voice Wake ('Hey Dude')" cmd /k "cd /d ""%BACKEND_DIR%"" && .venv\Scripts\python.exe main.py --wake"
 
+timeout /t 3 /nobreak >nul
+start "" "http://localhost:5173"
+
 echo.
 echo [READY] Desktop HUD:  http://localhost:5173
 echo [READY] Mobile PWA:   http://YOUR_PC_IP:8000  (Scan QR from HUD -> Mobile Connect)

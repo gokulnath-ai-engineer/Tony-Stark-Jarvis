@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -34,6 +35,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger("JARVIS.TaskRunner")
+
+_ACTIVITY_DB_PATH = Path(__file__).resolve().parent / "memory_pkg" / "jarvis.db"
 
 _PAYMENT_BANKING_PATTERN = re.compile(
     r"\b("
@@ -115,6 +118,8 @@ class TaskRecord:
     id: str
     title: str
     status: str  # queued | running | waiting_confirmation | paused_offline | completed | failed | cancelled
+    source: str = "hud"  # hud | voice | mobile | api
+    kind: str = "big_task"  # big_task | action
     plan: List[PlanStep] = field(default_factory=list)
     current_step: int = 0
     completed_step_indices: List[int] = field(default_factory=list)
@@ -126,6 +131,7 @@ class TaskRecord:
     result: str = ""
     error: Optional[str] = None
     created_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     finished_at: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -133,6 +139,8 @@ class TaskRecord:
             "id": self.id,
             "title": self.title,
             "status": self.status,
+            "source": self.source,
+            "kind": self.kind,
             "plan": [p.to_dict() for p in self.plan],
             "current_step": self.current_step,
             "completed_step_indices": list(self.completed_step_indices),
@@ -144,8 +152,110 @@ class TaskRecord:
             "result": self.result,
             "error": self.error,
             "created_at": self.created_at,
+            "updated_at": self.updated_at,
             "finished_at": self.finished_at,
         }
+
+
+class TaskActivityStore:
+    """SQLite-backed shared task feed so HUD, Voice, Mobile, and CLI stay synced."""
+
+    def __init__(self, db_path: Path = _ACTIVITY_DB_PATH) -> None:
+        self.db_path = db_path
+        self._lock = threading.Lock()
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS task_activity (
+                        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id TEXT UNIQUE NOT NULL,
+                        title TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'hud',
+                        kind TEXT NOT NULL DEFAULT 'big_task',
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.commit()
+
+    def upsert(self, record: TaskRecord) -> None:
+        record.updated_at = datetime.now().isoformat(timespec="seconds")
+        payload = json.dumps(record.to_dict())
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO task_activity (id, title, status, source, kind, payload_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        title = excluded.title,
+                        status = excluded.status,
+                        source = excluded.source,
+                        kind = excluded.kind,
+                        payload_json = excluded.payload_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        record.id,
+                        record.title,
+                        record.status,
+                        record.source,
+                        record.kind,
+                        payload,
+                        record.created_at,
+                        record.updated_at,
+                    ),
+                )
+                conn.commit()
+
+    def list_recent(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT payload_json FROM task_activity ORDER BY seq DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for row in rows:
+            try:
+                out.append(json.loads(row["payload_json"]))
+            except Exception:
+                continue
+        return out
+
+    def get(self, task_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT payload_json FROM task_activity WHERE id = ?",
+                    (task_id,),
+                ).fetchone()
+        if not row:
+            return None
+        try:
+            return json.loads(row["payload_json"])
+        except Exception:
+            return None
+
+    def clear(self) -> int:
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute("DELETE FROM task_activity")
+                conn.commit()
+                return cur.rowcount
 
 
 def get_lan_ips() -> List[str]:
@@ -283,11 +393,13 @@ class AutonomousTaskRunner:
         memory=None,
         connectivity_monitor=None,
         on_task_update: Optional[Callable[[TaskRecord, str], None]] = None,
+        store: Optional[TaskActivityStore] = None,
     ) -> None:
         self.dm = device_manager
         self.memory = memory
         self.connectivity = connectivity_monitor
         self.on_task_update = on_task_update
+        self.store = store or TaskActivityStore()
         self.plugins = PluginBridge()
         self.tasks: List[TaskRecord] = []
         self._runtimes: Dict[str, _TaskRuntime] = {}
@@ -300,11 +412,51 @@ class AutonomousTaskRunner:
         self.on_task_update = cb
 
     def _emit_update(self, record: TaskRecord, announcement: str = "") -> None:
+        try:
+            self.store.upsert(record)
+        except Exception as exc:
+            logger.debug("[TaskRunner] Store upsert error: %s", exc)
         if self.on_task_update:
             try:
                 self.on_task_update(record, announcement)
             except Exception as exc:
                 logger.debug("[TaskRunner] Update callback error: %s", exc)
+
+    def log_action(
+        self,
+        title: str,
+        result: str,
+        source: str = "hud",
+        intent_name: str = "action",
+        status: str = "completed",
+    ) -> TaskRecord:
+        """Record any regular action/command so every JARVIS activity is visible on screen."""
+        step = PlanStep(
+            index=1,
+            tool=intent_name,
+            description=title.strip()[:80],
+            status=status,
+            attempts=1,
+            result=result,
+            verified=(status == "completed"),
+        )
+        record = TaskRecord(
+            id=uuid.uuid4().hex[:8],
+            title=title.strip(),
+            status=status,
+            source=source,
+            kind="action",
+            plan=[step],
+            current_step=1,
+            completed_step_indices=[1] if status == "completed" else [],
+            steps=[f"[1] {intent_name}: {result}"],
+            result=result,
+            finished_at=datetime.now().isoformat(timespec="seconds"),
+        )
+        with self._lock:
+            self.tasks.append(record)
+        self._emit_update(record, "")
+        return record
 
     def _is_online(self) -> bool:
         if self.connectivity is not None:
@@ -312,14 +464,41 @@ class AutonomousTaskRunner:
         from connectivity import probe_internet
         return probe_internet(timeout=1.5)
 
-    def list_tasks(self, limit: int = 20) -> List[Dict[str, Any]]:
+    def list_tasks(self, limit: int = 50) -> List[Dict[str, Any]]:
+        try:
+            db_rows = self.store.list_recent(limit=limit)
+        except Exception:
+            db_rows = []
         with self._lock:
-            return [t.to_dict() for t in self.tasks[-limit:]][::-1]
+            live_map = {t.id: t.to_dict() for t in self.tasks}
+        merged: List[Dict[str, Any]] = []
+        seen = set()
+        # Keep newest live tasks first, then DB-persisted tasks (including from Voice CLI)
+        for tid in reversed(list(live_map.keys())):
+            merged.append(live_map[tid])
+            seen.add(tid)
+        for row in db_rows:
+            tid = row.get("id")
+            if tid and tid not in seen:
+                merged.append(row)
+                seen.add(tid)
+        merged.sort(key=lambda r: (r.get("updated_at") or r.get("created_at") or ""), reverse=True)
+        return merged[:limit]
 
     def get_task(self, task_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             rt = self._runtimes.get(task_id)
-            return rt.record.to_dict() if rt else None
+            if rt:
+                return rt.record.to_dict()
+        return self.store.get(task_id)
+
+    def clear_tasks(self) -> int:
+        with self._lock:
+            self.tasks = [
+                t for t in self.tasks
+                if t.status in {"queued", "running", "waiting_confirmation", "paused_offline"}
+            ]
+        return self.store.clear()
 
     def has_active_task(self) -> bool:
         with self._lock:
@@ -939,12 +1118,14 @@ class AutonomousTaskRunner:
         llm_fn: Optional[Callable[[str], str]] = None,
         initial_plan: Optional[List[PlanStep]] = None,
         auto_confirm: bool = False,
+        source: str = "hud",
     ) -> TaskRecord:
         if is_payment_or_banking_request(task_text):
             record = TaskRecord(
                 id=uuid.uuid4().hex[:8],
                 title=task_text.strip(),
                 status="failed",
+                source=source,
                 error="Blocked: JARVIS never makes payments or accesses banking.",
                 result="I cannot make payments or touch banking, Mr. Red.",
                 finished_at=datetime.now().isoformat(timespec="seconds"),
@@ -958,6 +1139,7 @@ class AutonomousTaskRunner:
             id=uuid.uuid4().hex[:8],
             title=task_text.strip(),
             status="queued",
+            source=source,
             plan=initial_plan or self.build_plan(task_text, llm_fn=llm_fn),
         )
         rt = _TaskRuntime(record)

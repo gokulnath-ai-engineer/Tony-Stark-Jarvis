@@ -117,7 +117,16 @@ def test_tasks_plugins_mobile_and_ws():
         json={"task": "bitcoin price", "user_id": TEST_USER},
     )
     assert task_res.status_code == 200
+    assert task_res.json()["reply"] == "On it, Mr. Red"
+    tid = task_res.json()["task"]["id"]
+    import time
     tdata = task_res.json()["task"]
+    for _ in range(30):
+        tcheck = client.get(f"/api/v1/tasks/{tid}")
+        tdata = tcheck.json()["task"]
+        if tdata["status"] in {"completed", "failed"}:
+            break
+        time.sleep(0.1)
     assert tdata["status"] == "completed"
     assert tdata["result"]
 
@@ -139,3 +148,23 @@ def test_tasks_plugins_mobile_and_ws():
 def test_stt_engine_has_fallback_backends():
     stt = STTEngine(cfg=STTConfig(use_local=True))
     assert len(stt.available_backends) >= 1
+
+
+def test_cross_process_task_activity_store_persistence():
+    from task_runner import AutonomousTaskRunner
+
+    voice_runner = AutonomousTaskRunner()
+    voice_rec = voice_runner.log_action(
+        title="Hey Dude what time is it",
+        result="The time is 09:05 AM, Mr. Red.",
+        source="voice",
+        intent_name="get_time",
+    )
+
+    hud_runner = AutonomousTaskRunner()
+    tasks = hud_runner.list_tasks(limit=50)
+    matched = [t for t in tasks if t["id"] == voice_rec.id]
+    assert len(matched) == 1
+    assert matched[0]["source"] == "voice"
+    assert matched[0]["status"] == "completed"
+    assert matched[0]["plan"][0]["verified"] is True

@@ -23,6 +23,8 @@ start "JARVIS-OFFLINE-API" /min cmd /k "cd /d ""%BACKEND_DIR%"" && set JARVIS_OF
 if exist "%FRONTEND_DIR%\package.json" (
     echo [2/3] Launching Red & Blue JARVIS HUD (http://localhost:5173)...
     start "JARVIS-HUD" /min cmd /c "cd /d ""%FRONTEND_DIR%"" && npm.cmd run dev"
+    timeout /t 3 /nobreak >nul
+    start "" "http://localhost:5173"
 )
 
 echo [3/3] Launching Offline "Hey Dude" Voice Wake Daemon...

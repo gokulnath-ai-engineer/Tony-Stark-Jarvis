@@ -67,6 +67,7 @@ function App() {
   const [voiceOutput, setVoiceOutput] = useState(true)
   const [taskMode, setTaskMode] = useState(false)
   const [mobileTab, setMobileTab] = useState('chat') // chat | listen | work
+  const [taskFilter, setTaskFilter] = useState('all') // all | active | completed | failed
   const [listenState, setListenState] = useState('STANDBY')
   const [lastHeard, setLastHeard] = useState('Say "Hey Dude" or tap Mic to speak...')
   const [tasks, setTasks] = useState([])
@@ -137,7 +138,7 @@ function App() {
 
   const fetchTasks = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/tasks`)
+      const res = await fetch(`${API_BASE_URL}/api/v1/tasks?limit=50`)
       if (!res.ok) return
       const data = await res.json()
       if (Array.isArray(data.tasks)) {
@@ -323,7 +324,7 @@ function App() {
     const hasActive = tasks.some(t =>
       ['queued', 'running', 'waiting_confirmation', 'paused_offline'].includes(t.status)
     )
-    const interval = setInterval(fetchTasks, hasActive ? 1200 : 5000)
+    const interval = setInterval(fetchTasks, hasActive ? 1000 : 2500)
     return () => clearInterval(interval)
   }, [fetchTasks, tasks])
 
@@ -452,6 +453,31 @@ function App() {
       appendLog('ERR <- Undo request failed.')
     }
   }
+
+  const handleClearTasks = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/tasks`, { method: 'DELETE' })
+      if (res.ok) {
+        appendLog('Task monitor log cleared.')
+        fetchTasks()
+      }
+    } catch {
+      appendLog('ERR <- Failed to clear task log.')
+    }
+  }
+
+  const activeTasks = tasks.filter(t =>
+    ['queued', 'running', 'waiting_confirmation', 'paused_offline'].includes(t.status)
+  )
+
+  const filteredTasks = tasks.filter(t => {
+    if (taskFilter === 'active') {
+      return ['queued', 'running', 'waiting_confirmation', 'paused_offline'].includes(t.status)
+    }
+    if (taskFilter === 'completed') return t.status === 'completed'
+    if (taskFilter === 'failed') return ['failed', 'cancelled'].includes(t.status)
+    return true
+  })
 
   // Continuous "Hey Dude" wake-word listener in Listening Place
   useEffect(() => {
@@ -871,6 +897,49 @@ function App() {
           <span className="comms-tag red">MR. RED // COMMANDER</span>
         </div>
 
+        {/* ALWAYS-VISIBLE LIVE TASK MONITOR STRIP */}
+        {activeTasks.length > 0 ? (
+          <div className="live-banner active">
+            {activeTasks.slice(0, 2).map((act) => {
+              const total = Math.max(1, (act.plan || []).length)
+              const doneCount = (act.completed_step_indices || []).length
+              const pct = Math.min(100, Math.round((doneCount / total) * 100))
+              return (
+                <div key={act.id} className="live-banner-item">
+                  <div className="live-banner-top">
+                    <span className="live-badge">LIVE TASK • {String(act.source || 'hud').toUpperCase()}</span>
+                    <span className="live-title">{act.title}</span>
+                    <span className={`task-badge ${act.status}`}>{act.status.toUpperCase()} ({doneCount}/{total})</span>
+                  </div>
+                  <div className="live-progress-track">
+                    <div className="live-progress-fill" style={{ width: `${Math.max(12, pct)}%` }} />
+                  </div>
+                  {act.status === 'waiting_confirmation' && act.pending_confirmation && (
+                    <div className="confirm-bar">
+                      <div className="confirm-prompt">{act.pending_confirmation.prompt}</div>
+                      <div className="confirm-actions">
+                        <button type="button" className="preset-chip active" onClick={() => handleConfirmTask(act.id, true)}>Confirm</button>
+                        <button type="button" className="preset-chip" onClick={() => handleConfirmTask(act.id, false)}>Deny</button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="task-actions-row">
+                    <button type="button" className="preset-chip stop-chip" onClick={() => handleCancelTask(act.id)}>
+                      Jarvis Stop
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : tasks.length > 0 && (
+          <div className="live-banner idle">
+            <span className="live-badge">LAST ACTION • {String(tasks[0].source || 'hud').toUpperCase()}</span>
+            <span className="live-title">{tasks[0].title}</span>
+            <span className={`task-badge ${tasks[0].status}`}>{tasks[0].status.toUpperCase()}</span>
+          </div>
+        )}
+
         <div className="chat-window full">
           {messages.map((msg) => (
             <div key={msg.id} className={`message ${msg.sender}`}>
@@ -930,16 +999,41 @@ function App() {
             ))}
           </div>
 
+          <div className="task-filter-row">
+            {[
+              { id: 'all', label: `ALL (${tasks.length})` },
+              { id: 'active', label: `ACTIVE (${activeTasks.length})` },
+              { id: 'completed', label: 'DONE' },
+              { id: 'failed', label: 'FAILED' }
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`preset-chip ${taskFilter === f.id ? 'active' : ''}`}
+                onClick={() => setTaskFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+            <button type="button" className="preset-chip" onClick={handleClearTasks}>
+              Clear
+            </button>
+          </div>
+
           <div className="task-feed">
-            {tasks.length === 0 ? (
-              <div className="task-empty">No worker tasks yet. Assign any Big Task above!</div>
+            {filteredTasks.length === 0 ? (
+              <div className="task-empty">No matching tasks yet. Speak or assign a job above!</div>
             ) : (
-              tasks.slice(0, 6).map((t) => (
+              filteredTasks.map((t) => (
                 <div key={t.id} className={`task-card ${t.status}`}>
                   <div className="task-card-top">
                     <span className="task-title">{t.title}</span>
-                    <span className={`task-badge ${t.status}`}>{t.status.toUpperCase()}</span>
+                    <div className="task-badges">
+                      <span className="source-badge">{String(t.source || 'hud').toUpperCase()}</span>
+                      <span className={`task-badge ${t.status}`}>{t.status.toUpperCase()}</span>
+                    </div>
                   </div>
+                  <div className="task-time">{t.updated_at || t.created_at}</div>
 
                   {Array.isArray(t.plan) && t.plan.length > 0 && (
                     <div className="plan-list">
